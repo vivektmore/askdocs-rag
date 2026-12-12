@@ -1,0 +1,415 @@
+"""Swappable LLM and Embedding providers (Azure OpenAI, Ollama, and deterministic Fake)."""
+
+import hashlib
+import itertools
+import json
+import math
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Protocol
+
+import httpx
+from tenacity import Retrying, retry_if_exception_type, stop_after_attempt, wait_exponential
+
+from askdocs.config import Settings
+from askdocs.errors import ProviderError
+from askdocs.models import RawLLMAnswer
+
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_SOURCE_RE = re.compile(
+    r'<source\s+id="(?P<id>\d+)"[^>]*>(?P<body>.*?)</source>',
+    re.DOTALL,
+)
+_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "are",
+        "with",
+        "that",
+        "this",
+        "from",
+        "what",
+        "when",
+        "where",
+        "how",
+        "can",
+        "does",
+        "have",
+        "there",
+        "into",
+        "your",
+        "about",
+        "before",
+        "after",
+        "not",
+        "you",
+        "any",
+        "per",
+    }
+)
+
+
+@dataclass(frozen=True)
+class EmbedResult:
+    vectors: list[list[float]]
+    tokens_used: int
+
+
+@dataclass(frozen=True)
+class LLMResult:
+    parsed: RawLLMAnswer
+    tokens_in: int
+    tokens_out: int
+
+
+class Embedder(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    def embed(self, texts: Sequence[str]) -> EmbedResult: ...
+
+
+class LLMProvider(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    def generate(self, system_prompt: str, user_prompt: str) -> LLMResult: ...
+
+
+def _parse_llm_json(raw_text: str) -> RawLLMAnswer:
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.DOTALL).strip()
+    try:
+        data = json.loads(cleaned)
+        return RawLLMAnswer.model_validate(data)
+    except Exception as exc:
+        raise ProviderError(f"model returned invalid JSON response: {exc}") from exc
+
+
+def _token_hash_vector(text: str, dims: int) -> list[float]:
+    """Deterministic unit-normalized hashed bag-of-words + bigram embedding."""
+    vec = [0.0] * dims
+    tokens = [t for t in _TOKEN_RE.findall(text.lower()) if len(t) > 1 and t not in _STOPWORDS]
+    if not tokens:
+        return vec
+    features = list(tokens) + [f"{a}_{b}" for a, b in itertools.pairwise(tokens)]
+    for feat in features:
+        digest = hashlib.sha256(feat.encode()).digest()
+        bucket = int.from_bytes(digest[:4], "big") % dims
+        sign = 1.0 if digest[4] % 2 == 0 else -1.0
+        vec[bucket] += sign
+    norm = math.sqrt(sum(v * v for v in vec))
+    if norm == 0.0:
+        return vec
+    return [v / norm for v in vec]
+
+
+class FakeEmbedder:
+    """Deterministic local embedder for CI and zero-key quick start."""
+
+    def __init__(self, dimensions: int = 1536) -> None:
+        self._dims = dimensions
+
+    @property
+    def name(self) -> str:
+        return "fake"
+
+    def embed(self, texts: Sequence[str]) -> EmbedResult:
+        vectors = [_token_hash_vector(t, self._dims) for t in texts]
+        tokens = sum(max(1, len(t.split())) for t in texts)
+        return EmbedResult(vectors=vectors, tokens_used=tokens)
+
+
+class FakeLLMProvider:
+    """Deterministic extractive responder for CI and zero-key quick start."""
+
+    @property
+    def name(self) -> str:
+        return "fake"
+
+    def generate(self, system_prompt: str, user_prompt: str) -> LLMResult:
+        sources = [
+            (int(m.group("id")), m.group("body").strip()) for m in _SOURCE_RE.finditer(user_prompt)
+        ]
+        if not sources:
+            return LLMResult(
+                parsed=RawLLMAnswer(answer="", cited_chunk_ids=[], refused=True),
+                tokens_in=len(system_prompt.split()) + len(user_prompt.split()),
+                tokens_out=12,
+            )
+
+        q_match = re.search(r"Question:\s*(.+)$", user_prompt.strip(), re.MULTILINE)
+        question = q_match.group(1) if q_match else ""
+        boilerplate = _STOPWORDS | {
+            "swanvik",
+            "commons",
+            "terrace",
+            "property",
+            "properties",
+            "management",
+            "policy",
+            "policies",
+            "resident",
+            "residents",
+            "tenant",
+            "tenants",
+            "apartment",
+            "apartments",
+            "unit",
+            "units",
+            "building",
+            "buildings",
+            "allowed",
+            "allow",
+            "offer",
+            "provide",
+            "charge",
+            "cost",
+            "much",
+            "many",
+            "long",
+            "does",
+            "there",
+        }
+        q_terms = {
+            t for t in _TOKEN_RE.findall(question.lower()) if len(t) > 2 and t not in boilerplate
+        }
+
+        best_id = sources[0][0]
+        best_sentence = sources[0][1].splitlines()[0]
+        best_overlap = 0
+        for cid, body in sources:
+            for sentence in re.split(r"(?<=[.!?])\s+|\n+", body):
+                clean = sentence.strip().lstrip("-* ").strip()
+                if len(clean) < 15:
+                    continue
+                s_terms = set(_TOKEN_RE.findall(clean.lower()))
+                overlap = len(q_terms & s_terms)
+                if overlap > best_overlap:
+                    best_overlap = overlap
+                    best_id = cid
+                    best_sentence = clean
+
+        min_overlap = 2 if len(q_terms) >= 3 else 1
+        if q_terms and best_overlap < min_overlap:
+            return LLMResult(
+                parsed=RawLLMAnswer(answer="", cited_chunk_ids=[], refused=True),
+                tokens_in=len(system_prompt.split()) + len(user_prompt.split()),
+                tokens_out=12,
+            )
+
+        answer = f"Based on Swanvik Property Management policy: {best_sentence}"
+        return LLMResult(
+            parsed=RawLLMAnswer(answer=answer, cited_chunk_ids=[best_id], refused=False),
+            tokens_in=len(system_prompt.split()) + len(user_prompt.split()),
+            tokens_out=len(answer.split()),
+        )
+
+
+class _RetryableHTTP(Exception):
+    pass
+
+
+def _post_json(
+    url: str,
+    payload: dict[str, object],
+    *,
+    headers: dict[str, str],
+    timeout_s: float,
+    max_retries: int,
+) -> dict[str, object]:
+    def _once() -> dict[str, object]:
+        try:
+            resp = httpx.post(url, json=payload, headers=headers, timeout=timeout_s)
+        except httpx.HTTPError as exc:
+            raise _RetryableHTTP(str(exc)) from exc
+        if resp.status_code in {429, 500, 502, 503, 504}:
+            raise _RetryableHTTP(f"HTTP {resp.status_code}")
+        if resp.status_code >= 400:
+            raise ProviderError(f"provider request failed with status {resp.status_code}")
+        data = resp.json()
+        if not isinstance(data, dict):
+            raise ProviderError("provider returned unexpected non-object JSON")
+        return data
+
+    try:
+        for attempt in Retrying(
+            stop=stop_after_attempt(max_retries),
+            wait=wait_exponential(multiplier=0.5, min=0.5, max=4.0),
+            retry=retry_if_exception_type(_RetryableHTTP),
+            reraise=True,
+        ):
+            with attempt:
+                return _once()
+    except _RetryableHTTP as exc:
+        raise ProviderError(f"provider unavailable after {max_retries} attempts: {exc}") from exc
+    raise ProviderError("provider request failed")
+
+
+class AzureOpenAIEmbedder:
+    def __init__(self, settings: Settings) -> None:
+        self._endpoint = settings.azure_openai_endpoint.rstrip("/")
+        self._key = (
+            settings.azure_openai_api_key.get_secret_value()
+            if settings.azure_openai_api_key
+            else ""
+        )
+        self._version = settings.azure_openai_api_version
+        self._deployment = settings.azure_openai_embed_deployment
+        self._timeout = settings.llm_timeout_seconds
+        self._retries = settings.llm_max_retries
+
+    @property
+    def name(self) -> str:
+        return "azure"
+
+    def embed(self, texts: Sequence[str]) -> EmbedResult:
+        url = (
+            f"{self._endpoint}/openai/deployments/{self._deployment}/embeddings"
+            f"?api-version={self._version}"
+        )
+        data = _post_json(
+            url,
+            {"input": list(texts)},
+            headers={"api-key": self._key, "Content-Type": "application/json"},
+            timeout_s=self._timeout,
+            max_retries=self._retries,
+        )
+        raw_items = data.get("data")
+        if not isinstance(raw_items, list):
+            raise ProviderError("Azure embeddings response missing data list")
+        vectors: list[list[float]] = [
+            [float(v) for v in item["embedding"]]
+            for item in sorted(raw_items, key=lambda x: int(x["index"]))
+        ]
+        usage = data.get("usage")
+        tokens = int(usage.get("total_tokens", 0)) if isinstance(usage, dict) else 0
+        return EmbedResult(vectors=vectors, tokens_used=tokens)
+
+
+class AzureOpenAILLM:
+    def __init__(self, settings: Settings) -> None:
+        self._endpoint = settings.azure_openai_endpoint.rstrip("/")
+        self._key = (
+            settings.azure_openai_api_key.get_secret_value()
+            if settings.azure_openai_api_key
+            else ""
+        )
+        self._version = settings.azure_openai_api_version
+        self._deployment = settings.azure_openai_chat_deployment
+        self._timeout = settings.llm_timeout_seconds
+        self._retries = settings.llm_max_retries
+
+    @property
+    def name(self) -> str:
+        return "azure"
+
+    def generate(self, system_prompt: str, user_prompt: str) -> LLMResult:
+        url = (
+            f"{self._endpoint}/openai/deployments/{self._deployment}/chat/completions"
+            f"?api-version={self._version}"
+        )
+        data = _post_json(
+            url,
+            {
+                "temperature": 0.0,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            },
+            headers={"api-key": self._key, "Content-Type": "application/json"},
+            timeout_s=self._timeout,
+            max_retries=self._retries,
+        )
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise ProviderError("Azure chat response missing choices")
+        content = choices[0]["message"]["content"]
+        usage = data.get("usage")
+        tokens_in = int(usage.get("prompt_tokens", 0)) if isinstance(usage, dict) else 0
+        tokens_out = int(usage.get("completion_tokens", 0)) if isinstance(usage, dict) else 0
+        return LLMResult(
+            parsed=_parse_llm_json(str(content)), tokens_in=tokens_in, tokens_out=tokens_out
+        )
+
+
+class OllamaEmbedder:
+    def __init__(self, settings: Settings) -> None:
+        self._base = settings.ollama_base_url.rstrip("/")
+        self._model = settings.ollama_embed_model
+        self._timeout = settings.llm_timeout_seconds
+        self._retries = settings.llm_max_retries
+
+    @property
+    def name(self) -> str:
+        return "ollama"
+
+    def embed(self, texts: Sequence[str]) -> EmbedResult:
+        data = _post_json(
+            f"{self._base}/api/embed",
+            {"model": self._model, "input": list(texts)},
+            headers={"Content-Type": "application/json"},
+            timeout_s=self._timeout,
+            max_retries=self._retries,
+        )
+        raw = data.get("embeddings")
+        if not isinstance(raw, list):
+            raise ProviderError("Ollama embed response missing embeddings")
+        vectors = [[float(v) for v in row] for row in raw]
+        return EmbedResult(vectors=vectors, tokens_used=0)
+
+
+class OllamaLLM:
+    def __init__(self, settings: Settings) -> None:
+        self._base = settings.ollama_base_url.rstrip("/")
+        self._model = settings.ollama_chat_model
+        self._timeout = settings.llm_timeout_seconds
+        self._retries = settings.llm_max_retries
+
+    @property
+    def name(self) -> str:
+        return "ollama"
+
+    def generate(self, system_prompt: str, user_prompt: str) -> LLMResult:
+        data = _post_json(
+            f"{self._base}/api/chat",
+            {
+                "model": self._model,
+                "stream": False,
+                "format": "json",
+                "options": {"temperature": 0.0},
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            },
+            headers={"Content-Type": "application/json"},
+            timeout_s=self._timeout,
+            max_retries=self._retries,
+        )
+        message = data.get("message")
+        if not isinstance(message, dict) or "content" not in message:
+            raise ProviderError("Ollama chat response missing message content")
+        raw_in = data.get("prompt_eval_count", 0)
+        raw_out = data.get("eval_count", 0)
+        tokens_in = raw_in if isinstance(raw_in, int) else 0
+        tokens_out = raw_out if isinstance(raw_out, int) else 0
+        return LLMResult(
+            parsed=_parse_llm_json(str(message["content"])),
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+        )
+
+
+def build_providers(settings: Settings) -> tuple[Embedder, LLMProvider]:
+    if settings.provider == "azure":
+        return AzureOpenAIEmbedder(settings), AzureOpenAILLM(settings)
+    if settings.provider == "ollama":
+        return OllamaEmbedder(settings), OllamaLLM(settings)
+    return FakeEmbedder(settings.embedding_dimensions), FakeLLMProvider()

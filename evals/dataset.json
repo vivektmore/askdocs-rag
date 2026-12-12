@@ -1,0 +1,343 @@
+[
+  {
+    "id": "q01",
+    "question": "What are quiet hours on weeknights and weekends?",
+    "expected_sources": [
+      "01-tenant-handbook"
+    ],
+    "reference_answer": "Quiet hours are 10:00 PM to 7:00 AM on weekdays (Sunday-Thursday) and 11:00 PM to 8:00 AM on weekends (Friday-Saturday).",
+    "should_refuse": false
+  },
+  {
+    "id": "q02",
+    "question": "How many consecutive days can an overnight guest stay before needing to apply as an occupant?",
+    "expected_sources": [
+      "01-tenant-handbook"
+    ],
+    "reference_answer": "Up to 14 consecutive days (and at most 30 total days in a 12-month lease period); longer stays require applying as an authorized occupant with a $45 application fee.",
+    "should_refuse": false
+  },
+  {
+    "id": "q03",
+    "question": "What is the penalty for smoking on an apartment balcony?",
+    "expected_sources": [
+      "01-tenant-handbook"
+    ],
+    "reference_answer": "Balconies are strictly smoke-free; violations carry a $250 lease violation fee per incident after one written warning.",
+    "should_refuse": false
+  },
+  {
+    "id": "q04",
+    "question": "How long do I have to pick up a package from the lobby locker before a storage fee applies?",
+    "expected_sources": [
+      "01-tenant-handbook"
+    ],
+    "reference_answer": "72 hours; after 72 hours there is a $5 per day storage fee and packages are returned to the carrier after 10 days.",
+    "should_refuse": false
+  },
+  {
+    "id": "q05",
+    "question": "How much does bulk furniture pickup cost and how far ahead must I schedule it?",
+    "expected_sources": [
+      "01-tenant-handbook"
+    ],
+    "reference_answer": "Bulk pickup costs $65 and must be scheduled through the resident portal at least 48 hours in advance.",
+    "should_refuse": false
+  },
+  {
+    "id": "q06",
+    "question": "How many days notice do I need to give if I am not renewing my lease?",
+    "expected_sources": [
+      "02-lease-terms"
+    ],
+    "reference_answer": "At least 60 calendar days written notice before the lease expiration date.",
+    "should_refuse": false
+  },
+  {
+    "id": "q07",
+    "question": "What happens if I don't give renewal notice before my lease ends?",
+    "expected_sources": [
+      "02-lease-terms"
+    ],
+    "reference_answer": "The lease converts automatically to month-to-month at the current market rate plus a $200/month month-to-month fee.",
+    "should_refuse": false
+  },
+  {
+    "id": "q08",
+    "question": "How long does Swanvik take to return a security deposit after move-out?",
+    "expected_sources": [
+      "02-lease-terms",
+      "07-move-in-move-out"
+    ],
+    "reference_answer": "Within 21 calendar days of move-out and key return, along with an itemized statement of any deductions.",
+    "should_refuse": false
+  },
+  {
+    "id": "q09",
+    "question": "What is the early lease termination buyout fee?",
+    "expected_sources": [
+      "02-lease-terms"
+    ],
+    "reference_answer": "60 days written notice plus an early termination fee equal to two months of base rent and repayment of any move-in rent concessions (active-duty military with PCS/deployment orders pay $0 with 30 days notice).",
+    "should_refuse": false
+  },
+  {
+    "id": "q10",
+    "question": "Can I list my apartment on Airbnb while I travel?",
+    "expected_sources": [
+      "02-lease-terms"
+    ],
+    "reference_answer": "No, short-term rentals like Airbnb or Vrbo are strictly prohibited and are grounds for immediate lease termination.",
+    "should_refuse": false
+  },
+  {
+    "id": "q11",
+    "question": "What is the pet deposit and monthly pet rent for two cats?",
+    "expected_sources": [
+      "03-pet-policy"
+    ],
+    "reference_answer": "Refundable pet deposit of $300 per pet ($600 for two cats), a one-time non-refundable pet fee of $150 per household, and monthly pet rent of $35 per pet ($70/month for two).",
+    "should_refuse": false
+  },
+  {
+    "id": "q12",
+    "question": "Are reptiles or ferrets allowed in Swanvik apartments?",
+    "expected_sources": [
+      "03-pet-policy"
+    ],
+    "reference_answer": "No, exotic animals, reptiles, ferrets, rabbits, rodents, and birds are strictly prohibited.",
+    "should_refuse": false
+  },
+  {
+    "id": "q13",
+    "question": "What is the maximum weight limit for dogs?",
+    "expected_sources": [
+      "03-pet-policy"
+    ],
+    "reference_answer": "65 pounds or less at full maturity (with up to two domestic pets per apartment).",
+    "should_refuse": false
+  },
+  {
+    "id": "q14",
+    "question": "Do Emotional Support Animals or service animals have to pay pet rent?",
+    "expected_sources": [
+      "03-pet-policy"
+    ],
+    "reference_answer": "No, verified service animals and ESAs are exempt from pet deposits, pet fees, monthly pet rent, weight limits, and breed restrictions.",
+    "should_refuse": false
+  },
+  {
+    "id": "q15",
+    "question": "Are small fish tanks allowed without paying a pet deposit?",
+    "expected_sources": [
+      "03-pet-policy"
+    ],
+    "reference_answer": "Yes, small freshwater aquariums up to 10 gallons are allowed without a pet deposit or pet rent.",
+    "should_refuse": false
+  },
+  {
+    "id": "q16",
+    "question": "How much does a second reserved garage parking space cost per month?",
+    "expected_sources": [
+      "04-parking-and-vehicles"
+    ],
+    "reference_answer": "$85 per month, subject to availability.",
+    "should_refuse": false
+  },
+  {
+    "id": "q17",
+    "question": "How many free overnight guest parking passes do residents get per month?",
+    "expected_sources": [
+      "04-parking-and-vehicles"
+    ],
+    "reference_answer": "6 free overnight guest passes per calendar month; additional passes cost $10 per night (max 3 consecutive nights per vehicle).",
+    "should_refuse": false
+  },
+  {
+    "id": "q18",
+    "question": "What is the rate for EV charging in the garage and is there an idle fee?",
+    "expected_sources": [
+      "04-parking-and-vehicles"
+    ],
+    "reference_answer": "EV charging is $0.28 per kWh, and vehicles must move within 30 minutes after charging finishes to avoid a $5 per hour idle fee.",
+    "should_refuse": false
+  },
+  {
+    "id": "q19",
+    "question": "Who handles towing for unauthorized parked cars and what is their phone number?",
+    "expected_sources": [
+      "04-parking-and-vehicles"
+    ],
+    "reference_answer": "Cascade Towing at 555-0188.",
+    "should_refuse": false
+  },
+  {
+    "id": "q20",
+    "question": "What is the response time for an emergency maintenance issue and what number should I call?",
+    "expected_sources": [
+      "05-maintenance-sla"
+    ],
+    "reference_answer": "2-hour response 24/7; call the emergency maintenance hotline at 555-0142.",
+    "should_refuse": false
+  },
+  {
+    "id": "q21",
+    "question": "How much advance notice does management give before entering for routine maintenance?",
+    "expected_sources": [
+      "05-maintenance-sla"
+    ],
+    "reference_answer": "At least 24 hours advance written notice via email and door hanger, with standard entry hours 8:00 AM to 5:00 PM Monday through Friday.",
+    "should_refuse": false
+  },
+  {
+    "id": "q22",
+    "question": "Who is responsible for replacing HVAC filters?",
+    "expected_sources": [
+      "05-maintenance-sla"
+    ],
+    "reference_answer": "Residents are responsible for replacing HVAC filters quarterly, and free filters are available at the leasing office.",
+    "should_refuse": false
+  },
+  {
+    "id": "q23",
+    "question": "When is rent considered late and what is the late fee?",
+    "expected_sources": [
+      "06-rent-and-fees"
+    ],
+    "reference_answer": "Rent is due on the 1st with a grace period through 11:59 PM on the 5th; rent received on or after the 6th incurs a 5% late fee capped at $125.",
+    "should_refuse": false
+  },
+  {
+    "id": "q24",
+    "question": "Which rent payment method has no processing fee?",
+    "expected_sources": [
+      "06-rent-and-fees"
+    ],
+    "reference_answer": "ACH / bank transfer through the resident portal has a $0 fee (cashier's check and money order are also accepted at the office).",
+    "should_refuse": false
+  },
+  {
+    "id": "q25",
+    "question": "What is the fee for a bounced check or returned ACH payment?",
+    "expected_sources": [
+      "06-rent-and-fees"
+    ],
+    "reference_answer": "A $35 NSF fee in addition to any applicable late fee.",
+    "should_refuse": false
+  },
+  {
+    "id": "q26",
+    "question": "How many days after move-in do I have to submit the Move-In Condition Checklist?",
+    "expected_sources": [
+      "07-move-in-move-out"
+    ],
+    "reference_answer": "7 calendar days from move-in through the resident portal.",
+    "should_refuse": false
+  },
+  {
+    "id": "q27",
+    "question": "How much is charged for an unreturned building fob at move-out?",
+    "expected_sources": [
+      "07-move-in-move-out"
+    ],
+    "reference_answer": "$75 for an unreturned garage/building fob ($35 for an unreturned apartment key).",
+    "should_refuse": false
+  },
+  {
+    "id": "q28",
+    "question": "What minimum liability coverage is required for renters insurance?",
+    "expected_sources": [
+      "08-building-safety-and-amenities"
+    ],
+    "reference_answer": "At least $100,000 in personal liability coverage listing Swanvik Property Management LLC as Additional Interest (lapsed coverage triggers $18/month landlord-placed liability).",
+    "should_refuse": false
+  },
+  {
+    "id": "q29",
+    "question": "How much does an after-hours lockout cost?",
+    "expected_sources": [
+      "08-building-safety-and-amenities"
+    ],
+    "reference_answer": "$75 billed to the resident ledger.",
+    "should_refuse": false
+  },
+  {
+    "id": "q30",
+    "question": "What are the fitness center hours and the outdoor pool season?",
+    "expected_sources": [
+      "08-building-safety-and-amenities"
+    ],
+    "reference_answer": "The fitness center is open 5:00 AM to 11:00 PM daily; the outdoor pool at Swanvik Commons is open May 15 through September 15 from 8:00 AM to 9:00 PM daily.",
+    "should_refuse": false
+  },
+  {
+    "id": "q31",
+    "question": "Can I get a home mortgage pre-approval through Swanvik Property Management?",
+    "expected_sources": [],
+    "reference_answer": "",
+    "should_refuse": true
+  },
+  {
+    "id": "q32",
+    "question": "What is the Wi-Fi password for the Swanvik Terrace rooftop lounge?",
+    "expected_sources": [],
+    "reference_answer": "",
+    "should_refuse": true
+  },
+  {
+    "id": "q33",
+    "question": "Does Swanvik offer commercial warehouse leases for retail businesses?",
+    "expected_sources": [],
+    "reference_answer": "",
+    "should_refuse": true
+  },
+  {
+    "id": "q34",
+    "question": "What is the exact 2027 property tax rate for Swanvik Commons?",
+    "expected_sources": [],
+    "reference_answer": "",
+    "should_refuse": true
+  },
+  {
+    "id": "q35",
+    "question": "Who is the CEO of Swanvik Property Management and what is their salary?",
+    "expected_sources": [],
+    "reference_answer": "",
+    "should_refuse": true
+  },
+  {
+    "id": "q36",
+    "question": "Can I pay my security deposit using Bitcoin or Ethereum?",
+    "expected_sources": [],
+    "reference_answer": "",
+    "should_refuse": true
+  },
+  {
+    "id": "q37",
+    "question": "What public elementary school district serves Swanvik Commons?",
+    "expected_sources": [],
+    "reference_answer": "",
+    "should_refuse": true
+  },
+  {
+    "id": "q38",
+    "question": "Does the building have a daycare center or babysitting service on site?",
+    "expected_sources": [],
+    "reference_answer": "",
+    "should_refuse": true
+  },
+  {
+    "id": "q39",
+    "question": "What is the recipe for the coffee served in the leasing lobby?",
+    "expected_sources": [],
+    "reference_answer": "",
+    "should_refuse": true
+  },
+  {
+    "id": "q40",
+    "question": "How much does a 3-bedroom penthouse at Swanvik Commons cost per month?",
+    "expected_sources": [],
+    "reference_answer": "",
+    "should_refuse": true
+  }
+]

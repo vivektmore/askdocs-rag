@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.15"
+          python-version: "3.12"
+          enable-cache: true
+
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run pytest
+
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Start the compose stack
+        run: |
+          cp .env.example .env
+          docker compose up -d --build --wait
+
+      - name: End-to-end test
+        env:
+          ASKDOCS_URL: http://localhost:8000
+          ASKDOCS_API_KEY: adk_local_development_key_not_secret
+        run: uv run pytest -m e2e tests/e2e -v --no-cov
+
+      - name: Show stack logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Stop the compose stack
+        if: always()
+        run: docker compose down -v

@@ -1,0 +1,173 @@
+"""Unit tests for Fake, Azure OpenAI, and Ollama providers."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from askdocs.errors import ProviderError
+from askdocs.providers import (
+    AzureOpenAIEmbedder,
+    AzureOpenAILLM,
+    FakeEmbedder,
+    FakeLLMProvider,
+    OllamaEmbedder,
+    OllamaLLM,
+    build_providers,
+)
+from tests.conftest import make_test_settings
+
+
+def test_fake_embedder_deterministic_and_normalized() -> None:
+    emb = FakeEmbedder(dimensions=64)
+    res = emb.embed(["quiet hours 10 PM", "quiet hours 10 PM", ""])
+    assert len(res.vectors) == 3
+    assert len(res.vectors[0]) == 64
+    assert res.vectors[0] == res.vectors[1]
+    assert all(v == 0.0 for v in res.vectors[2])
+    assert res.tokens_used > 0
+
+
+def test_fake_llm_extractive_answer_and_refusal() -> None:
+    llm = FakeLLMProvider()
+    prompt = (
+        "Question: What are quiet hours?\n\n"
+        '<source id="7" doc="Tenant Handbook" section="Quiet Hours">\n'
+        "Quiet hours are 10:00 PM to 7:00 AM Sunday through Thursday.\n"
+        "</source>"
+    )
+    res = llm.generate("sys", prompt)
+    assert res.parsed.refused is False
+    assert res.parsed.cited_chunk_ids == [7]
+    assert "10:00 PM" in res.parsed.answer
+
+    no_overlap = (
+        "Question: What is the rooftop helipad schedule?\n\n"
+        '<source id="7" doc="Tenant Handbook" section="Quiet Hours">\n'
+        "Quiet hours are 10:00 PM to 7:00 AM.\n"
+        "</source>"
+    )
+    refused = llm.generate("sys", no_overlap)
+    assert refused.parsed.refused is True
+    assert refused.parsed.cited_chunk_ids == []
+
+    no_sources = llm.generate("sys", "Question: Anything?")
+    assert no_sources.parsed.refused is True
+
+
+def test_build_providers_selects_expected_types() -> None:
+    e_fake, l_fake = build_providers(make_test_settings(provider="fake"))
+    assert isinstance(e_fake, FakeEmbedder)
+    assert isinstance(l_fake, FakeLLMProvider)
+
+    e_oll, l_oll = build_providers(make_test_settings(provider="ollama"))
+    assert isinstance(e_oll, OllamaEmbedder)
+    assert isinstance(l_oll, OllamaLLM)
+
+    e_az, l_az = build_providers(
+        make_test_settings(
+            provider="azure",
+            azure_openai_endpoint="https://example.openai.azure.com",
+            azure_openai_api_key=SecretStr("test-key"),
+        )
+    )
+    assert isinstance(e_az, AzureOpenAIEmbedder)
+    assert isinstance(l_az, AzureOpenAILLM)
+
+
+def _mock_response(status: int, payload: dict[str, Any]) -> MagicMock:
+    resp = MagicMock(spec=httpx.Response)
+    resp.status_code = status
+    resp.json.return_value = payload
+    resp.text = json.dumps(payload)
+    return resp
+
+
+def test_azure_providers_success_and_errors() -> None:
+    cfg = make_test_settings(
+        provider="azure",
+        azure_openai_endpoint="https://example.openai.azure.com/",
+        azure_openai_api_key=SecretStr("k"),
+        provider_max_retries=1,
+    )
+    embedder = AzureOpenAIEmbedder(cfg)
+    llm = AzureOpenAILLM(cfg)
+
+    emb_payload = {
+        "data": [{"index": 1, "embedding": [0.2, 0.3]}, {"index": 0, "embedding": [0.1, 0.4]}],
+        "usage": {"total_tokens": 12},
+    }
+    with patch("askdocs.providers.httpx.post", return_value=_mock_response(200, emb_payload)):
+        out = embedder.embed(["a", "b"])
+    assert out.vectors == [[0.1, 0.4], [0.2, 0.3]]
+    assert out.tokens_used == 12
+
+    chat_payload = {
+        "choices": [
+            {
+                "message": {
+                    "content": (
+                        '```json\n{"answer":"Due on 1st.",'
+                        '"cited_chunk_ids":[1],"refused":false}\n```'
+                    )
+                }
+            }
+        ],
+        "usage": {"prompt_tokens": 50, "completion_tokens": 15},
+    }
+    with patch("askdocs.providers.httpx.post", return_value=_mock_response(200, chat_payload)):
+        ans = llm.generate("sys", "user")
+    assert ans.parsed.answer == "Due on 1st."
+    assert ans.parsed.cited_chunk_ids == [1]
+    assert ans.tokens_in == 50
+    assert ans.tokens_out == 15
+
+    # Permanent 400 error raises ProviderError
+    with (
+        patch("askdocs.providers.httpx.post", return_value=_mock_response(400, {"error": "bad"})),
+        pytest.raises(ProviderError, match="status 400"),
+    ):
+        llm.generate("sys", "user")
+
+    # Malformed JSON inside content raises ProviderError
+    bad_chat = {"choices": [{"message": {"content": "not json"}}], "usage": {}}
+    with (
+        patch("askdocs.providers.httpx.post", return_value=_mock_response(200, bad_chat)),
+        pytest.raises(ProviderError, match="invalid JSON"),
+    ):
+        llm.generate("sys", "user")
+
+
+def test_ollama_providers_success_and_errors() -> None:
+    cfg = make_test_settings(provider="ollama", provider_max_retries=1)
+    embedder = OllamaEmbedder(cfg)
+    llm = OllamaLLM(cfg)
+
+    with patch(
+        "askdocs.providers.httpx.post",
+        return_value=_mock_response(200, {"embeddings": [[0.5, 0.5]]}),
+    ):
+        res = embedder.embed(["hello"])
+    assert res.vectors == [[0.5, 0.5]]
+
+    chat_payload = {
+        "message": {"content": '{"answer":"Yes","cited_chunk_ids":[2],"refused":false}'},
+        "prompt_eval_count": 30,
+        "eval_count": 10,
+    }
+    with patch("askdocs.providers.httpx.post", return_value=_mock_response(200, chat_payload)):
+        out = llm.generate("sys", "user")
+    assert out.parsed.cited_chunk_ids == [2]
+    assert out.tokens_in == 30
+    assert out.tokens_out == 10
+
+    with (
+        patch("askdocs.providers.httpx.post", side_effect=httpx.ConnectError("down")),
+        pytest.raises(ProviderError, match="provider unavailable"),
+    ):
+        embedder.embed(["hello"])

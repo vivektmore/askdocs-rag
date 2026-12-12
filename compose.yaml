@@ -1,0 +1,70 @@
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.0-pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-askdocs}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-askdocs}
+      POSTGRES_DB: ${POSTGRES_DB:-askdocs}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: .
+    image: askdocs-rag:local
+    command: askdocs bootstrap
+    env_file: .env
+    environment: &db-urls
+      DATABASE_URL_ADMIN: postgresql+psycopg://${POSTGRES_USER:-askdocs}:${POSTGRES_PASSWORD:-askdocs}@postgres:5432/${POSTGRES_DB:-askdocs}
+      DATABASE_URL_READ: postgresql+psycopg://askdocs_app_read:${POSTGRES_READ_PASSWORD:-local-read-pw}@postgres:5432/${POSTGRES_DB:-askdocs}
+      DATABASE_URL_WRITE: postgresql+psycopg://askdocs_app_write:${POSTGRES_WRITE_PASSWORD:-local-write-pw}@postgres:5432/${POSTGRES_DB:-askdocs}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    image: askdocs-rag:local
+    env_file: .env
+    environment:
+      <<: *db-urls
+      HOST: 0.0.0.0
+      PORT: 8000
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  # Optional local LLM + embeddings: PROVIDER=ollama EMBEDDING_DIMENSIONS=768 docker compose --profile ollama up --build
+  ollama:
+    image: ollama/ollama:0.5.7
+    profiles: ["ollama"]
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+
+  # Optional self-hosted Langfuse tracing UI (v2 lightweight single-container + Postgres):
+  # docker compose --profile tracing up --build
+  langfuse:
+    image: langfuse/langfuse:2.95.2
+    profiles: ["tracing"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-askdocs}:${POSTGRES_PASSWORD:-askdocs}@postgres:5432/${POSTGRES_DB:-askdocs}
+      NEXTAUTH_SECRET: local-dev-nextauth-secret-not-for-prod
+      SALT: local-dev-salt-not-for-prod
+      NEXTAUTH_URL: http://localhost:3000
+      TELEMETRY_ENABLED: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  pgdata:
+  ollama_data:

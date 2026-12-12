@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AskDocs — Swanvik Property Management</title>
+  <style>
+    :root {
+      --bg: #f6f7f9; --card: #ffffff; --border: #e2e6ed; --text: #1b2230;
+      --muted: #5c667a; --accent: #1d4ed8; --accent-soft: #eff6ff;
+      --refused-bg: #fef2f2; --refused-fg: #b91c1c; --ok-bg: #ecfdf5; --ok-fg: #047857;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    main { max-width: 880px; margin: 2rem auto; padding: 0 1rem 3rem; }
+    header { margin-bottom: 1.5rem; }
+    header h1 { margin: 0 0 0.25rem; font-size: 1.6rem; }
+    header p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem; margin-bottom: 1rem; }
+    .row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; }
+    textarea { width: 100%; min-height: 76px; padding: 0.75rem; border: 1px solid var(--border); border-radius: 8px; font: inherit; resize: vertical; }
+    select, button { font: inherit; padding: 0.55rem 0.9rem; border-radius: 8px; border: 1px solid var(--border); }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); cursor: pointer; font-weight: 600; }
+    button.primary:disabled { opacity: 0.6; cursor: wait; }
+    .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
+    .chip { background: var(--accent-soft); color: var(--accent); border: none; border-radius: 999px; padding: 0.35rem 0.75rem; font-size: 0.85rem; cursor: pointer; }
+    .badge { display: inline-block; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+    .badge.ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .badge.refused { background: var(--refused-bg); color: var(--refused-fg); }
+    .metrics { display: flex; gap: 1.25rem; flex-wrap: wrap; font-size: 0.85rem; color: var(--muted); margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+    details.citation { border: 1px solid var(--border); border-radius: 8px; padding: 0.65rem 0.85rem; margin-top: 0.5rem; background: #fafbfd; }
+    details.citation summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; }
+    details.citation p { margin: 0.5rem 0 0; font-size: 0.88rem; color: var(--muted); }
+    ul.docs { margin: 0.5rem 0 0; padding-left: 1.25rem; font-size: 0.9rem; color: var(--muted); }
+    footer { margin-top: 2rem; font-size: 0.82rem; color: var(--muted); text-align: center; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>AskDocs — Swanvik Property Management</h1>
+      <p>Policy Q&amp;A with verified source citations, explicit refusal, and live retrieval strategy comparison.</p>
+    </header>
+
+    <section class="card">
+      <label for="question" style="font-weight:600;display:block;margin-bottom:0.4rem;">Ask a policy question</label>
+      <textarea id="question" placeholder="e.g., What is the pet deposit for two cats, and are reptiles allowed?"></textarea>
+      <div class="chips">
+        <button class="chip" type="button" data-q="What is the pet deposit and monthly pet rent for two cats?">Pet deposit &amp; rent</button>
+        <button class="chip" type="button" data-q="When is rent considered late and what is the late fee?">Late rent fee</button>
+        <button class="chip" type="button" data-q="What is the response time for an emergency maintenance issue and what number should I call?">Emergency maintenance</button>
+        <button class="chip" type="button" data-q="Can I get a home mortgage pre-approval through Swanvik Property Management?">Out-of-scope (refusal)</button>
+      </div>
+      <div class="row">
+        <label for="strategy" style="font-size:0.9rem;color:var(--muted);">Strategy:</label>
+        <select id="strategy">
+          <option value="section-hybrid" selected>section-hybrid (recommended)</option>
+          <option value="section-vector">section-vector</option>
+          <option value="fixed-vector">fixed-vector (baseline)</option>
+        </select>
+        <button id="askBtn" class="primary" type="button">Ask</button>
+      </div>
+    </section>
+
+    <section id="resultCard" class="card" style="display:none;">
+      <div class="row" style="justify-content:space-between;">
+        <span id="statusBadge" class="badge ok">Grounded Answer</span>
+        <span id="metaStrategy" style="font-size:0.85rem;color:var(--muted);"></span>
+      </div>
+      <p id="answerText" style="margin:0.9rem 0 0;white-space:pre-wrap;"></p>
+      <div id="citationsBox" style="margin-top:1rem;"></div>
+      <div id="metricsBar" class="metrics"></div>
+    </section>
+
+    <section class="card">
+      <h2 style="margin:0;font-size:1.05rem;">Indexed Policy Documents</h2>
+      <ul id="docsList" class="docs"><li>Loading...</li></ul>
+    </section>
+
+    <footer>
+      Swanvik Property Management is a fictional residential property management company used as the reference business; all data is synthetic.
+    </footer>
+  </main>
+
+  <script>
+    const qEl = document.getElementById("question");
+    const sEl = document.getElementById("strategy");
+    const btn = document.getElementById("askBtn");
+    const card = document.getElementById("resultCard");
+    const badge = document.getElementById("statusBadge");
+    const metaStrategy = document.getElementById("metaStrategy");
+    const answerText = document.getElementById("answerText");
+    const citationsBox = document.getElementById("citationsBox");
+    const metricsBar = document.getElementById("metricsBar");
+
+    document.querySelectorAll(".chip").forEach(c => {
+      c.addEventListener("click", () => { qEl.value = c.dataset.q; runAsk(); });
+    });
+    btn.addEventListener("click", runAsk);
+
+    async function runAsk() {
+      const question = qEl.value.trim();
+      if (question.length < 3) return;
+      btn.disabled = true;
+      btn.textContent = "Searching...";
+      try {
+        const res = await fetch("/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question, strategy: sEl.value })
+        });
+        const data = await res.json();
+        card.style.display = "block";
+        if (!res.ok) {
+          badge.className = "badge refused";
+          badge.textContent = "Error";
+          answerText.textContent = data.error || "Request failed.";
+          citationsBox.innerHTML = "";
+          metricsBar.textContent = "";
+          return;
+        }
+        badge.className = data.refused ? "badge refused" : "badge ok";
+        badge.textContent = data.refused ? "Refused — not in documents" : "Grounded Answer";
+        metaStrategy.textContent = `${data.strategy} · ${data.provider}`;
+        answerText.textContent = data.answer;
+        citationsBox.innerHTML = "";
+        if (data.citations && data.citations.length) {
+          const heading = document.createElement("div");
+          heading.style.cssText = "font-size:0.85rem;font-weight:600;color:#5c667a;";
+          heading.textContent = `Citations (${data.citations.length})`;
+          citationsBox.appendChild(heading);
+          for (const c of data.citations) {
+            const det = document.createElement("details");
+            det.className = "citation";
+            const sum = document.createElement("summary");
+            sum.textContent = `${c.title} — ${c.section} (chunk #${c.chunk_id}, score ${c.score})`;
+            const p = document.createElement("p");
+            p.textContent = c.excerpt;
+            det.appendChild(sum);
+            det.appendChild(p);
+            citationsBox.appendChild(det);
+          }
+        }
+        metricsBar.textContent =
+          `Latency: ${data.latency_ms} ms  |  Tokens: ${data.tokens_in} in / ${data.tokens_out} out  |  Est. cost: $${data.cost_usd.toFixed(6)}`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Ask";
+      }
+    }
+
+    async function loadDocs() {
+      const list = document.getElementById("docsList");
+      try {
+        const res = await fetch("/documents");
+        const data = await res.json();
+        list.innerHTML = "";
+        for (const d of data.documents || []) {
+          const li = document.createElement("li");
+          li.textContent = `${d.title} (${d.source_id}) — ${d.section_chunks} section chunks, ${d.fixed_chunks} fixed chunks`;
+          list.appendChild(li);
+        }
+      } catch {
+        list.innerHTML = "<li>Could not load document list.</li>";
+      }
+    }
+    loadDocs();
+  </script>
+</body>
+</html>

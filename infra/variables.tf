@@ -1,0 +1,55 @@
+variable "subscription_id" {
+  type        = string
+  description = "Azure subscription ID."
+}
+
+variable "location" {
+  type        = string
+  default     = "centralindia"
+  description = "Azure region."
+}
+
+variable "image" {
+  type        = string
+  description = "Container image URI from GHCR (e.g. ghcr.io/vivektmore/askdocs-rag:sha-abcdef1)."
+}
+
+variable "bootstrap_api_key" {
+  type        = string
+  sensitive   = true
+  description = "Initial API key registered for write endpoints."
+}
+
+variable "provider_kind" {
+  type        = string
+  default     = "azure"
+  description = "LLM/embedding provider: azure or fake."
+}
+
+variable "azure_openai_endpoint" {
+  type        = string
+  default     = ""
+  description = "Azure OpenAI endpoint URL (required when provider_kind = azure)."
+}
+
+variable "azure_openai_api_key" {
+  type        = string
+  sensitive   = true
+  default     = "unused"
+  description = "Azure OpenAI API key."
+}
+
+variable "github_repo" {
+  type        = string
+  default     = "vivektmore/askdocs-rag"
+  description = "GitHub repository allowed to deploy via OIDC."
+}
+
+variable "tags" {
+  type = map(string)
+  default = {
+    project = "askdocs-rag"
+    env     = "prod"
+    owner   = "vivek"
+  }
+}

@@ -1,0 +1,79 @@
+[project]
+name = "askdocs-rag"
+version = "0.1.0"
+description = "Document Q&A service with citations, explicit refusal, hybrid pgvector retrieval, and Ragas evaluation."
+readme = "README.md"
+authors = [{ name = "vivektmore" }]
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.14.0",
+    "fastapi>=0.115.0",
+    "httpx>=0.28.0",
+    "langfuse>=2.57.0",
+    "pgvector>=0.3.6",
+    "psycopg[binary]>=3.2.0",
+    "pydantic-settings>=2.7.0",
+    "pypdf>=5.1.0",
+    "python-multipart>=0.0.20",
+    "sqlalchemy>=2.0.36",
+    "tenacity>=9.0.0",
+    "uvicorn>=0.34.0",
+]
+
+[project.optional-dependencies]
+eval = [
+    "datasets>=3.2.0",
+    "ragas>=0.2.10",
+]
+
+[project.scripts]
+askdocs = "askdocs.cli:main"
+
+[tool.uv.build-backend]
+module-name = "askdocs"
+
+[build-system]
+requires = ["uv_build>=0.9.0,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14.0",
+    "pre-commit>=4.0.0",
+    "pytest>=8.3.0",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.9.0",
+    "testcontainers[postgres]>=4.9.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "S", "RUF", "TD", "FIX"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["pgvector.*", "langfuse.*", "ragas.*", "datasets.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-m 'not e2e' --cov=askdocs --cov-branch --cov-report=term-missing"
+markers = [
+    "e2e: end-to-end tests that need a running compose stack",
+    "postgres: integration tests that require Docker and Testcontainers Postgres",
+]
+
+[tool.coverage.report]
+fail_under = 80
+exclude_also = ["if __name__ == .__main__.:", "if TYPE_CHECKING:"]

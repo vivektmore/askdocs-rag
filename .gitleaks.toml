@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+# Exact non-secret local development values from .env.example and compose.yaml.
+[allowlist]
+description = "Known non-secret local development values"
+regexTarget = "match"
+regexes = [
+    '''adk_local_development_key_not_secret''',
+    '''local-dev-nextauth-secret-not-for-prod''',
+    '''local-dev-salt-not-for-prod''',
+]

@@ -1,0 +1,80 @@
+"""Application settings loaded from environment variables (12-factor)."""
+
+from typing import Literal
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    provider: Literal["fake", "ollama", "azure"] = "fake"
+    embedding_dimensions: int = Field(default=1536, ge=64, le=4096)
+
+    host: str = "0.0.0.0"  # noqa: S104
+    port: int = Field(default=8000, ge=1, le=65535)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    rate_limit_per_minute: int = Field(default=60, ge=1, le=10000)
+    max_upload_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)
+
+    retrieval_top_k: int = Field(default=5, ge=1, le=20)
+    min_vector_similarity: float = Field(default=0.35, ge=0.0, le=1.0)
+    min_hybrid_vector_floor: float = Field(default=0.25, ge=0.0, le=1.0)
+    rrf_k: int = Field(default=60, ge=1, le=200)
+
+    database_url_read: SecretStr = Field(
+        default=SecretStr(
+            "postgresql+psycopg://askdocs_app_read:local-read-pw@localhost:5432/askdocs"
+        )
+    )
+    database_url_write: SecretStr = Field(
+        default=SecretStr(
+            "postgresql+psycopg://askdocs_app_write:local-write-pw@localhost:5432/askdocs"
+        )
+    )
+    database_url_admin: SecretStr | None = None
+    db_wait_timeout_seconds: int = Field(default=60, ge=1, le=300)
+
+    bootstrap_api_key: SecretStr | None = None
+    bootstrap_api_key_name: str = "local-admin"
+
+    azure_openai_endpoint: str = ""
+    azure_openai_api_key: SecretStr | None = None
+    azure_openai_api_version: str = "2024-10-21"
+    azure_openai_chat_deployment: str = "gpt-4o-mini"
+    azure_openai_embed_deployment: str = "text-embedding-3-small"
+
+    ollama_base_url: str = "http://ollama:11434"
+    ollama_chat_model: str = "llama3.2:3b"
+    ollama_embed_model: str = "nomic-embed-text"
+
+    llm_timeout_seconds: float = Field(default=25.0, ge=1.0, le=120.0)
+    llm_max_retries: int = Field(default=3, ge=1, le=6)
+
+    price_input_per_1m_usd: float = Field(default=0.15, ge=0.0)
+    price_output_per_1m_usd: float = Field(default=0.60, ge=0.0)
+    price_embed_per_1m_usd: float = Field(default=0.02, ge=0.0)
+
+    langfuse_public_key: str = ""
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_host: str = "http://localhost:3000"
+
+    @model_validator(mode="after")
+    def _validate_provider_config(self) -> "Settings":
+        if self.provider == "azure":
+            if not self.azure_openai_endpoint.strip():
+                raise ValueError("AZURE_OPENAI_ENDPOINT is required when PROVIDER=azure")
+            if (
+                self.azure_openai_api_key is None
+                or not self.azure_openai_api_key.get_secret_value()
+            ):
+                raise ValueError("AZURE_OPENAI_API_KEY is required when PROVIDER=azure")
+        if self.min_hybrid_vector_floor > self.min_vector_similarity:
+            raise ValueError("MIN_HYBRID_VECTOR_FLOOR must be <= MIN_VECTOR_SIMILARITY")
+        return self
+
+
+def load_settings() -> Settings:
+    """Validate and return settings from environment variables."""
+    return Settings()
