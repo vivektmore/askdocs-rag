@@ -1,6 +1,9 @@
 """Evaluation harness: deterministic retrieval/refusal metrics + optional Ragas scoring."""
 
+import asyncio
 import json
+import logging
+import math
 import statistics
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -16,6 +19,8 @@ from askdocs.providers import Embedder, LLMProvider
 from askdocs.rag import make_retrieve, run_rag
 from askdocs.retrieval import Retriever
 from askdocs.tracing import Tracer
+
+logger = logging.getLogger("askdocs.eval")
 
 
 @dataclass(frozen=True)
@@ -39,6 +44,7 @@ class StrategySummary:
     faithfulness: float | None
     answer_relevancy: float | None
     context_recall: float | None
+    ragas_rows_failed: int | None
     median_latency_ms: float
     avg_cost_usd: float
     total_questions: int
@@ -52,7 +58,16 @@ class RagasRow:
     reference: str
 
 
-RagasScores = tuple[float, float, float]
+@dataclass(frozen=True)
+class RagasScores:
+    """Mean judge scores over the rows that scored; None when no row produced a finite score."""
+
+    faithfulness: float | None
+    answer_relevancy: float | None
+    context_recall: float | None
+    rows_failed: int = 0
+
+
 RagasScorer = Callable[[list[RagasRow]], RagasScores]
 
 
@@ -144,11 +159,11 @@ def evaluate_strategy(
             )
         )
 
-    faithfulness: float | None = None
-    answer_relevancy: float | None = None
-    context_recall: float | None = None
+    ragas = RagasScores(None, None, None)
+    ragas_rows_failed: int | None = None
     if ragas_scorer is not None and ragas_rows:
-        faithfulness, answer_relevancy, context_recall = ragas_scorer(ragas_rows)
+        ragas = ragas_scorer(ragas_rows)
+        ragas_rows_failed = ragas.rows_failed
 
     def _ratio(n: int, d: int) -> float:
         return round(n / max(1, d), 3)
@@ -161,83 +176,108 @@ def evaluate_strategy(
         false_refusal_rate=_ratio(false_refusals, answerable_total),
         refusal_accuracy=_ratio(refusal_correct, refusal_total),
         citation_validity=_ratio(valid_citation_answers, non_refused_answers),
-        faithfulness=faithfulness,
-        answer_relevancy=answer_relevancy,
-        context_recall=context_recall,
+        faithfulness=ragas.faithfulness,
+        answer_relevancy=ragas.answer_relevancy,
+        context_recall=ragas.context_recall,
+        ragas_rows_failed=ragas_rows_failed,
         median_latency_ms=round(statistics.median(latencies), 1) if latencies else 0.0,
         avg_cost_usd=round(sum(costs) / max(1, len(costs)), 6),
         total_questions=len(dataset),
     )
 
 
-def _mean(values: list[float]) -> float:
-    return round(sum(values) / max(1, len(values)), 3)
+def _finite_mean(values: list[float]) -> float | None:
+    """Mean of finite values (Ragas returns NaN when it finds nothing to judge)."""
+    finite = [v for v in values if math.isfinite(v)]
+    return round(sum(finite) / len(finite), 3) if finite else None
 
 
-def make_ragas_scorer(settings: Settings) -> RagasScorer:
+async def _score_rows(
+    rows: list[RagasRow], faith: Any, relevancy: Any, recall: Any, concurrency: int
+) -> RagasScores:
+    """Score every row in one event loop; a failing row is counted and skipped, not fatal."""
+    semaphore = asyncio.Semaphore(concurrency)
+
+    async def one(row: RagasRow) -> tuple[float, float, float] | None:
+        async with semaphore:
+            try:
+                f = await faith.ascore(
+                    user_input=row.user_input,
+                    response=row.response,
+                    retrieved_contexts=row.retrieved_contexts,
+                )
+                r = await relevancy.ascore(user_input=row.user_input, response=row.response)
+                c = await recall.ascore(
+                    user_input=row.user_input,
+                    retrieved_contexts=row.retrieved_contexts,
+                    reference=row.reference,
+                )
+            except Exception as exc:
+                logger.warning("ragas row failed", extra={"fields": {"error": type(exc).__name__}})
+                return None
+            return float(f.value), float(r.value), float(c.value)
+
+    results = await asyncio.gather(*(one(row) for row in rows))
+    scored = [r for r in results if r is not None]
+    return RagasScores(
+        faithfulness=_finite_mean([r[0] for r in scored]),
+        answer_relevancy=_finite_mean([r[1] for r in scored]),
+        context_recall=_finite_mean([r[2] for r in scored]),
+        rows_failed=len(results) - len(scored),
+    )
+
+
+def make_ragas_scorer(settings: Settings, *, concurrency: int = 4) -> RagasScorer:
     """Build a Ragas LLM-judge scorer on the configured provider (Azure OpenAI or Ollama).
 
     Requires ``uv sync --extra eval``. The fake provider has no real model to judge with.
+    Ragas 0.4 collections metrics are async, so the clients are the async OpenAI clients
+    and all rows are scored inside a single event loop.
     """
     if settings.provider == "fake":
         raise SystemExit("--ragas needs PROVIDER=azure or ollama (fake has no judge model)")
     try:
-        from openai import AzureOpenAI, OpenAI
+        from openai import AsyncAzureOpenAI, AsyncOpenAI
         from ragas.embeddings.base import embedding_factory
         from ragas.llms import llm_factory
         from ragas.metrics.collections import AnswerRelevancy, ContextRecall, Faithfulness
     except ImportError as exc:  # pragma: no cover - depends on the optional extra
         raise SystemExit("--ragas needs the eval extra: uv sync --extra eval") from exc
 
-    client: Any
-    if settings.provider == "azure":
-        key = settings.azure_openai_api_key
-        client = AzureOpenAI(
-            azure_endpoint=settings.azure_openai_endpoint,
-            api_key=key.get_secret_value() if key else "",
-            api_version=settings.azure_openai_api_version,
+    def _build() -> tuple[Any, Any, Any]:
+        client: Any
+        if settings.provider == "azure":
+            key = settings.azure_openai_api_key
+            client = AsyncAzureOpenAI(
+                azure_endpoint=settings.azure_openai_endpoint,
+                api_key=key.get_secret_value() if key else "",
+                api_version=settings.azure_openai_api_version,
+            )
+            chat_model = settings.azure_openai_chat_deployment
+            embed_model = settings.azure_openai_embed_deployment
+        else:
+            # Ollama serves an OpenAI-compatible API under /v1; the key is required but unused.
+            client = AsyncOpenAI(
+                base_url=f"{settings.ollama_base_url.rstrip('/')}/v1", api_key="ollama"
+            )
+            chat_model = settings.ollama_chat_model
+            embed_model = settings.ollama_embed_model
+        judge: Any = llm_factory(chat_model, provider="openai", client=client)
+        embeddings: Any = embedding_factory(provider="openai", model=embed_model, client=client)
+        return (
+            Faithfulness(llm=judge),
+            AnswerRelevancy(llm=judge, embeddings=embeddings),
+            ContextRecall(llm=judge),
         )
-        chat_model = settings.azure_openai_chat_deployment
-        embed_model = settings.azure_openai_embed_deployment
-    else:
-        # Ollama serves an OpenAI-compatible API under /v1; the key is required but unused.
-        client = OpenAI(base_url=f"{settings.ollama_base_url.rstrip('/')}/v1", api_key="ollama")
-        chat_model = settings.ollama_chat_model
-        embed_model = settings.ollama_embed_model
-
-    judge: Any = llm_factory(chat_model, provider="openai", client=client)
-    embeddings: Any = embedding_factory(provider="openai", model=embed_model, client=client)
-    faith: Any = Faithfulness(llm=judge)
-    relevancy: Any = AnswerRelevancy(llm=judge, embeddings=embeddings)
-    recall: Any = ContextRecall(llm=judge)
 
     def _score(rows: list[RagasRow]) -> RagasScores:
-        f_vals: list[float] = []
-        r_vals: list[float] = []
-        c_vals: list[float] = []
-        for row in rows:
-            f_vals.append(
-                float(
-                    faith.score(
-                        user_input=row.user_input,
-                        response=row.response,
-                        retrieved_contexts=row.retrieved_contexts,
-                    ).value
-                )
-            )
-            r_vals.append(
-                float(relevancy.score(user_input=row.user_input, response=row.response).value)
-            )
-            c_vals.append(
-                float(
-                    recall.score(
-                        user_input=row.user_input,
-                        retrieved_contexts=row.retrieved_contexts,
-                        reference=row.reference,
-                    ).value
-                )
-            )
-        return _mean(f_vals), _mean(r_vals), _mean(c_vals)
+        async def run() -> RagasScores:
+            # Clients are created inside the loop that uses them, so their HTTP pools
+            # never outlive it.
+            faith, relevancy, recall = _build()
+            return await _score_rows(rows, faith, relevancy, recall, concurrency)
+
+        return asyncio.run(run())
 
     return _score
 
@@ -255,6 +295,8 @@ def format_markdown_table(summaries: list[StrategySummary]) -> str:
         faith = f"{s.faithfulness:.3f}" if s.faithfulness is not None else "n/a"
         rel = f"{s.answer_relevancy:.3f}" if s.answer_relevancy is not None else "n/a"
         rec = f"{s.context_recall:.3f}" if s.context_recall is not None else "n/a"
+        if s.ragas_rows_failed:
+            rec += f" ({s.ragas_rows_failed} rows failed)"
         lines.append(
             f"| `{s.strategy}` | {s.retrieval_recall_at_k:.1%} | {s.citation_recall:.1%} | "
             f"{s.false_refusal_rate:.1%} | {s.refusal_accuracy:.1%} | {faith} | {rel} | {rec} | "

@@ -61,3 +61,10 @@ piece, so what it claims must be true and runnable from a fresh clone.
 ## Left to the builder
 
 Exact batch size, helper names, test shapes; ADR wording.
+
+## Deviations during implementation (2026-12-13)
+- Rate limiting: instead of uvicorn's `FORWARDED_ALLOW_IPS="*"` (which trusts the left-most, client-supplied `X-Forwarded-For` entry), the app reads the entry `TRUSTED_PROXY_HOPS` from the right (1 on Azure Container Apps) and uvicorn runs with `proxy_headers=False`.
+- Error rows: `answer_question` does not write them, because they would roll back with the caller's transaction; the `/ask` route writes ok, refused and error rows in their own transaction.
+- Langfuse database: created by a one-shot `langfuse-db` compose service (works on existing volumes) instead of an init SQL script.
+- The Postgres eval test lives in `tests/integration/test_eval_deterministic.py` (replacing the in-memory version).
+- Added after code review: an ASGI body-size cap (413), API key checked before upload validation, `source_id` length bounded on upload, and Ragas scoring with async clients in one event loop that skips NaN and failed rows.

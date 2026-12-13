@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
@@ -272,7 +273,7 @@ def test_ask_success_logs_outcome_after_answer() -> None:
     assert log.call_args.kwargs["outcome"] == QueryOutcome.REFUSED
 
 
-def test_upload_over_limit_rejected_without_reading_whole_body() -> None:
+def test_upload_file_part_read_is_bounded() -> None:
     from starlette.datastructures import UploadFile
 
     cfg = make_test_settings(max_upload_bytes=1024)
@@ -356,3 +357,50 @@ def _sample_response() -> AskResponse:
         tokens_out=0,
         cost_usd=0.0,
     )
+
+
+def test_oversized_request_body_rejected_before_parsing() -> None:
+    cfg = make_test_settings(max_upload_bytes=1024)
+    client = TestClient(build_app(cfg, _mock_engines()))
+    big = b"x" * (1024 + 70_000)
+
+    declared = client.post(
+        "/documents/upload",
+        headers={"Authorization": "Bearer k"},
+        data={"source_id": "big-doc"},
+        files={"file": ("big.md", big, "text/markdown")},
+    )
+    assert declared.status_code == 413
+
+    def chunks() -> Iterator[bytes]:
+        for _ in range(80):
+            yield b"y" * 1024
+
+    streamed = client.post(
+        "/documents", content=chunks(), headers={"Content-Type": "application/json"}
+    )
+    assert streamed.status_code == 413
+
+
+def test_upload_checks_api_key_before_validating_the_file() -> None:
+    cfg = make_test_settings(max_upload_bytes=1024)
+    client = TestClient(build_app(cfg, _mock_engines()))
+    res = client.post(
+        "/documents/upload",
+        data={"source_id": "big-doc"},
+        files={"file": ("big.md", b"x" * 4096, "text/markdown")},
+    )
+    assert res.status_code == 401
+
+
+def test_upload_rejects_source_id_longer_than_column() -> None:
+    cfg = make_test_settings()
+    client = TestClient(build_app(cfg, _mock_engines()))
+    with patch("askdocs.api.Session"), patch("askdocs.api.verify_api_key", return_value="admin"):
+        res = client.post(
+            "/documents/upload",
+            headers={"Authorization": "Bearer k"},
+            data={"source_id": "a" * 129},
+            files={"file": ("doc.md", b"# Doc\n\nText.", "text/markdown")},
+        )
+    assert res.status_code == 422

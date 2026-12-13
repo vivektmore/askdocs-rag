@@ -44,6 +44,7 @@ def test_eval_dataset_structure_and_formatting(tmp_path: Path, now_utc: datetime
         faithfulness=0.95,
         answer_relevancy=0.92,
         context_recall=0.94,
+        ragas_rows_failed=2,
         median_latency_ms=4.2,
         avg_cost_usd=0.0,
         total_questions=40,
@@ -52,6 +53,7 @@ def test_eval_dataset_structure_and_formatting(tmp_path: Path, now_utc: datetime
     assert "| `section-hybrid` |" in table
     assert "93.3%" in table
     assert "0.95" in table
+    assert "(2 rows failed)" in table
 
     out_path = tmp_path / "results.json"
     save_results(out_path, [summary], now_utc)

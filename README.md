@@ -50,7 +50,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) to ask questions, switch ret
   ```bash
   PROVIDER=ollama EMBEDDING_DIMENSIONS=768 docker compose --profile ollama up --build
   ```
-- **Local Langfuse tracing UI (`http://127.0.0.1:3000`):** Langfuse gets its own `langfuse` database on the same Postgres. Sign up locally, create a project, put its keys in `.env` as `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`, then `docker compose up -d app` to restart the app with tracing on.
+- **Local Langfuse tracing UI (`http://127.0.0.1:3000`):** Langfuse gets its own `langfuse` database on the same Postgres. Sign up locally, create a project, put its keys in `.env` as `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`, then `docker compose up -d app` to restart the app with tracing on. Inside compose the app always sends traces to `http://langfuse:3000`; to use another Langfuse (for example Langfuse Cloud), set `COMPOSE_LANGFUSE_HOST`, because compose overrides `LANGFUSE_HOST` from `.env`.
   ```bash
   docker compose --profile tracing up --build
   ```
@@ -69,7 +69,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) to ask questions, switch ret
 | Prompt injection inside a document | Chunks wrapped in `<source>` data delimiters with untrusted-data system rule | Instructions inside policy text are treated as data, not commands |
 | Re-ingesting an updated policy doc | `SHA-256` hash of the document's text, stored per `source_id` | Unchanged files are skipped; changed files replace both chunk sets (fixed and section) atomically in one transaction |
 | Over-long headings or titles | Section paths and titles clipped to the 255-character column width | Ingested normally instead of failing with a database error |
-| Scanned / image-only or oversized PDF | `pypdf` empty text check and `MAX_UPLOAD_BYTES` limit | Rejected cleanly with `422 Unprocessable Entity` and descriptive error |
+| Scanned / image-only or oversized PDF | `pypdf` empty text check; `MAX_UPLOAD_BYTES` checked on the file part, and every request body capped before parsing | Unreadable or too-large files get `422`; bodies over the cap get `413` before anything is written to disk; the API key is checked first |
 | Embedding dimension mismatch across providers | `askdocs bootstrap` inspects `pg_attribute` vector dimension | Fails fast with exact current vs. configured dimensions and recovery steps |
 | Upstream LLM / embedding 429 or timeout | `tenacity` bounded retry with exponential backoff; embeddings sent in batches of 64 | Retries transient errors within budget; persistent failures and malformed provider responses return `503` with `request_id` and an `outcome=error` row in `query_log` |
 | Public `/ask` abuse | In-memory fixed-window (60 s) rate limiter per client IP (`RATE_LIMIT_PER_MINUTE`); behind a proxy the IP comes from `X-Forwarded-For` (`TRUSTED_PROXY_HOPS`, 1 on Azure) | Returns `429 Too Many Requests` without hitting upstream providers |
@@ -79,8 +79,8 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) to ask questions, switch ret
 
 Measured on `2026-12-13` through real Postgres (pgvector + `tsvector`, Testcontainers) with the deterministic `fake` provider over all 40 questions in `evals/dataset.json` (30 answerable, 10 unanswerable) and the `.env.example` thresholds:
 
-- **Automated test suite:** 55 unit, contract and Testcontainers Postgres tests passing offline, plus 1 compose e2e smoke test in CI
-- **Branch coverage (`src/askdocs`):** 93.5% (enforced floor: 80%)
+- **Automated test suite:** 60 unit, contract and Testcontainers Postgres tests (Postgres tests need Docker; 2 Ragas wiring tests skip without `--extra eval`), plus 1 compose e2e smoke test in CI
+- **Branch coverage (`src/askdocs`):** 93% with the eval extra installed, about 91% in CI without it (enforced floor: 80%)
 
 ### Retrieval & refusal evaluation (`evals/dataset.json`, 40 questions, `PROVIDER=fake`)
 
@@ -90,9 +90,9 @@ Measured on `2026-12-13` through real Postgres (pgvector + `tsvector`, Testconta
 | `section-vector` | 96.7% | 53.3% | 46.7% | 90.0% | 100.0% | 1.7 |
 | `section-hybrid` | 100.0% | 86.7% | 13.3% | 90.0% | 100.0% | 6.5 |
 
-How to read it: **Retrieval Recall@5** counts answerable questions where an expected document is among the 5 retrieved chunks (the corpus has only 8 documents, so this is easy). **Citation Recall** counts answerable questions that were answered with a citation to an expected document, and **False Refusals** counts answerable questions the pipeline refused (relevance gate, model refusal or missing citation). The `fake` embedder is a hashing bag-of-words, so these numbers show the pipeline's behaviour, not real model quality; cost is $0 because nothing calls a paid model.
+How to read it: **Retrieval Recall@5** counts answerable questions where an expected document is among the 5 retrieved chunks (the corpus has only 8 documents, so this is easy). **Citation Recall** counts answerable questions that were answered with a citation to an expected document, and **False Refusals** counts answerable questions the pipeline refused (relevance gate, model refusal or missing citation). The `fake` embedder is a hashing bag-of-words, so these numbers show the pipeline's behaviour, not real model quality; cost is $0 because nothing calls a paid model. The table is from 1536-dim embeddings with the `.env.example` thresholds (0.20 / 0.10); the CI test runs the same harness at 64 dims and checks floors rather than these exact values.
 
-To compute LLM-judge Ragas metrics (**Faithfulness**, **Answer Relevancy**, **Context Recall**) and write `evals/latest_results.json`, set `PROVIDER=azure` or `PROVIDER=ollama`; the judge uses that same provider's chat and embedding models. Ragas scores only the answered questions, with the full retrieved chunk texts as context.
+To compute LLM-judge Ragas metrics (**Faithfulness**, **Answer Relevancy**, **Context Recall**) and write `evals/latest_results.json`, set `PROVIDER=azure` or `PROVIDER=ollama`; the judge uses that same provider's chat and embedding models. Ragas scores only the answered questions, with the full retrieved chunk texts as context. Rows the judge can't score (bad JSON, `NaN`) are skipped and counted in the table. Set `RAGAS_DO_NOT_TRACK=true` to turn off Ragas usage telemetry.
 
 ```bash
 uv sync --extra eval

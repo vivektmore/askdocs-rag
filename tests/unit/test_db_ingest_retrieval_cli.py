@@ -263,6 +263,7 @@ def test_bootstrap_helpers_and_cli_subcommands(tmp_path: Path) -> None:
     ):
         main(["serve"])
     mock_uvicorn.assert_called_once()
+    assert mock_uvicorn.call_args.kwargs["proxy_headers"] is False
 
     with pytest.raises(SystemExit):
         main(["eval", "--strategies", "invalid-strategy"])

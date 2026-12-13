@@ -155,6 +155,9 @@ def main(argv: list[str] | None = None) -> None:
             host=settings.host,
             port=settings.port,
             log_config=None,
+            # The app reads X-Forwarded-For itself (TRUSTED_PROXY_HOPS); uvicorn must not
+            # rewrite the client address first.
+            proxy_headers=False,
         )
 
 

@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pydantic import SecretStr
 
-from askdocs.eval_runner import EvalItem, RagasRow, evaluate_strategy, make_ragas_scorer
+from askdocs.eval_runner import (
+    EvalItem,
+    RagasRow,
+    RagasScores,
+    _score_rows,
+    evaluate_strategy,
+    make_ragas_scorer,
+)
 from askdocs.models import ChunkingMode, RawLLMAnswer, Strategy
 from askdocs.providers import EmbedResult, LLMResult
 from askdocs.scoring import RetrievedChunk
@@ -71,9 +79,9 @@ def test_metrics_separate_retrieval_from_citation_and_ragas_skips_refusals() -> 
     ]
     seen: list[RagasRow] = []
 
-    def scorer(rows: list[RagasRow]) -> tuple[float, float, float]:
+    def scorer(rows: list[RagasRow]) -> RagasScores:
         seen.extend(rows)
-        return 0.9, 0.8, 0.7
+        return RagasScores(0.9, 0.8, 0.7)
 
     summary = evaluate_strategy(
         None,
@@ -102,6 +110,66 @@ def test_ragas_scorer_refuses_fake_provider() -> None:
         make_ragas_scorer(make_test_settings())
 
 
+def test_ragas_scores_skip_nan_and_failed_rows() -> None:
+    def metric(*values: object) -> MagicMock:
+        m = MagicMock()
+        results = [v if isinstance(v, Exception) else MagicMock(value=v) for v in values]
+        m.ascore = AsyncMock(side_effect=results)
+        return m
+
+    rows = [RagasRow(f"q{i}", "a", ["ctx"], "ref") for i in range(3)]
+    faith = metric(1.0, float("nan"), RuntimeError("judge returned bad JSON"))
+    rel = metric(0.5, 0.7)
+    recall = metric(float("nan"), 0.2)
+    scores = asyncio.run(_score_rows(rows, faith, rel, recall, concurrency=1))
+    assert scores == RagasScores(
+        faithfulness=1.0, answer_relevancy=0.6, context_recall=0.2, rows_failed=1
+    )
+
+
+def test_ragas_scorer_wires_async_clients_end_to_end() -> None:
+    """Build the real Ragas objects and push one embedding call through a stub transport."""
+    pytest.importorskip("ragas")
+    import httpx
+    import openai
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/v1/embeddings")
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2]}],
+                "model": "nomic-embed-text",
+                "usage": {"prompt_tokens": 1, "total_tokens": 1},
+            },
+        )
+
+    class StubbedAsyncOpenAI(openai.AsyncOpenAI):
+        def __init__(self, **kwargs: object) -> None:
+            super().__init__(
+                **kwargs,  # type: ignore[arg-type]
+                http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            )
+
+    captured: dict[str, object] = {}
+
+    async def fake_score_rows(
+        rows: list[RagasRow], faith: object, relevancy: object, recall: object, concurrency: int
+    ) -> RagasScores:
+        captured["vector"] = await relevancy.embeddings.aembed_text("hello")  # type: ignore[attr-defined]
+        return RagasScores(None, None, None)
+
+    settings = make_test_settings(provider="ollama", embedding_dimensions=768)
+    with (
+        patch("openai.AsyncOpenAI", StubbedAsyncOpenAI),
+        patch("askdocs.eval_runner._score_rows", fake_score_rows),
+    ):
+        scorer = make_ragas_scorer(settings)
+        scorer([RagasRow("q", "a", ["ctx"], "ref")])
+    assert captured["vector"] == [0.1, 0.2]
+
+
 def test_ragas_scorer_uses_configured_azure_deployment() -> None:
     pytest.importorskip("ragas")
     settings = make_test_settings(
@@ -109,33 +177,21 @@ def test_ragas_scorer_uses_configured_azure_deployment() -> None:
         azure_openai_endpoint="https://example.openai.azure.com",
         azure_openai_api_key=SecretStr("test-key-not-real"),
     )
-    with (
-        patch("ragas.llms.llm_factory") as llm_factory,
-        patch("ragas.embeddings.base.embedding_factory") as embedding_factory,
-        patch("ragas.metrics.collections.Faithfulness") as faith,
-        patch("ragas.metrics.collections.AnswerRelevancy") as rel,
-        patch("ragas.metrics.collections.ContextRecall") as recall,
-    ):
-        for metric, value in ((faith, 1.0), (rel, 0.5), (recall, 0.0)):
-            metric.return_value.score.return_value = MagicMock(value=value)
-        scorer = make_ragas_scorer(settings)
-        scores = scorer([RagasRow("q", "a", ["ctx"], "ref")])
-    assert llm_factory.call_args.args[0] == settings.azure_openai_chat_deployment
-    assert embedding_factory.call_args.kwargs["model"] == settings.azure_openai_embed_deployment
-    assert type(llm_factory.call_args.kwargs["client"]).__name__ == "AzureOpenAI"
-    assert scores == (1.0, 0.5, 0.0)
+    captured: dict[str, object] = {}
 
+    async def fake_score_rows(
+        rows: list[RagasRow], faith: object, relevancy: object, recall: object, concurrency: int
+    ) -> RagasScores:
+        captured["relevancy"] = relevancy
+        return RagasScores(None, None, None)
 
-def test_ragas_scorer_points_ollama_at_openai_compatible_endpoint() -> None:
-    pytest.importorskip("ragas")
-    settings = make_test_settings(provider="ollama", embedding_dimensions=768)
     with (
-        patch("ragas.llms.llm_factory") as llm_factory,
-        patch("ragas.embeddings.base.embedding_factory"),
-        patch("ragas.metrics.collections.Faithfulness"),
-        patch("ragas.metrics.collections.AnswerRelevancy"),
-        patch("ragas.metrics.collections.ContextRecall"),
+        patch("ragas.llms.llm_factory", wraps=__import__("ragas.llms").llms.llm_factory) as llm_f,
+        patch("askdocs.eval_runner._score_rows", fake_score_rows),
     ):
-        make_ragas_scorer(settings)
-    client = llm_factory.call_args.kwargs["client"]
-    assert str(client.base_url).rstrip("/") == f"{settings.ollama_base_url}/v1"
+        make_ragas_scorer(settings)([RagasRow("q", "a", ["ctx"], "ref")])
+    assert llm_f.call_args.args[0] == settings.azure_openai_chat_deployment
+    assert type(llm_f.call_args.kwargs["client"]).__name__ == "AsyncAzureOpenAI"
+    embeddings = captured["relevancy"].embeddings  # type: ignore[attr-defined]
+    assert embeddings.is_async is True
+    assert embeddings.model == settings.azure_openai_embed_deployment

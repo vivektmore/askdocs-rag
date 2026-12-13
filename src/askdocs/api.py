@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from askdocs.auth import RateLimiter, parse_bearer, verify_api_key
 from askdocs.config import Settings
@@ -51,7 +52,7 @@ from askdocs.tracing import Tracer
 
 logger = logging.getLogger("askdocs.api")
 _STATIC_HTML = Path(__file__).resolve().parent / "static" / "index.html"
-_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,127}$")  # documents.source_id is 128 chars
 
 
 def _status_for(exc: AskDocsError) -> int:
@@ -66,6 +67,66 @@ def _status_for(exc: AskDocsError) -> int:
     if isinstance(exc, ProviderError):
         return 503
     return 500
+
+
+_MULTIPART_OVERHEAD_BYTES = 64 * 1024
+
+
+class BodySizeLimitMiddleware:
+    """Reject request bodies over ``max_bytes`` before the framework parses or spools them.
+
+    Checks the declared Content-Length (servers stop reading at that length); a chunked body
+    is read here up to the limit and replayed to the app.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        declared = None
+        for name, value in scope["headers"]:
+            if name == b"content-length" and value.isdigit():
+                declared = int(value)
+        if declared is not None:
+            if declared > self.max_bytes:
+                await self._reject(send)
+                return
+            await self.app(scope, receive, send)
+            return
+
+        # No Content-Length (chunked): read the body here, bounded, then replay it.
+        messages: list[Message] = []
+        received = 0
+        while True:
+            message = await receive()
+            messages.append(message)
+            if message["type"] != "http.request":
+                break
+            received += len(message.get("body", b""))
+            if received > self.max_bytes:
+                await self._reject(send)
+                return
+            if not message.get("more_body", False):
+                break
+
+        async def replay() -> Message:
+            return messages.pop(0) if messages else await receive()
+
+        await self.app(scope, replay, send)
+
+    async def _reject(self, send: Send) -> None:
+        response = JSONResponse(
+            {"error": f"request body exceeds {self.max_bytes} bytes"}, status_code=413
+        )
+        await response({"type": "http"}, _empty_receive, send)
+
+
+async def _empty_receive() -> Message:  # pragma: no cover - never awaited by JSONResponse
+    return {"type": "http.disconnect"}
 
 
 def _client_key(request: Request, trusted_proxy_hops: int) -> str:
@@ -138,6 +199,10 @@ def build_app(
 
     app = FastAPI(
         title="AskDocs RAG — Swanvik Property Management", version="0.1.0", lifespan=_lifespan
+    )
+    # Hard cap on every request body: the largest legitimate one is an upload plus form overhead.
+    app.add_middleware(
+        BodySizeLimitMiddleware, max_bytes=settings.max_upload_bytes + _MULTIPART_OVERHEAD_BYTES
     )
 
     @app.exception_handler(AskDocsError)
@@ -272,10 +337,11 @@ def build_app(
         file: UploadFile = File(...),  # noqa: B008
         authorization: str | None = Header(default=None),
     ) -> IngestResult:
+        await run_in_threadpool(_require_key, authorization)
         if not _SLUG_RE.match(source_id):
-            raise ValidationError("source_id must match ^[a-z0-9][a-z0-9_-]*$")
-        # Read one byte past the limit so an oversized upload is rejected without
-        # buffering the whole body.
+            raise ValidationError("source_id must match ^[a-z0-9][a-z0-9_-]{1,127}$")
+        # The middleware caps the whole body; read one byte past the file limit so the
+        # file part is checked exactly without loading more of it into memory.
         raw = await file.read(settings.max_upload_bytes + 1)
         if len(raw) > settings.max_upload_bytes:
             raise ValidationError(f"file exceeds {settings.max_upload_bytes} byte limit")
