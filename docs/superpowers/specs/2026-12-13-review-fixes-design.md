@@ -68,3 +68,15 @@ Exact batch size, helper names, test shapes; ADR wording.
 - Langfuse database: created by a one-shot `langfuse-db` compose service (works on existing volumes) instead of an init SQL script.
 - The Postgres eval test lives in `tests/integration/test_eval_deterministic.py` (replacing the in-memory version).
 - Added after code review: an ASGI body-size cap (413), API key checked before upload validation, `source_id` length bounded on upload, and Ragas scoring with async clients in one event loop that skips NaN and failed rows.
+
+## Whole-repo code review follow-up (2026-12-13)
+A second code review covered the whole repository. Fixed:
+- Prompt fence: `<source>`/`</source>` tags inside document text are escaped (other text is left as is so quoted answers stay readable) and attribute values are HTML-escaped; the fake model reads the last `Question:` line.
+- Eval: "valid citation rate" (always 100%) replaced by the invalid-citation rate, measured on the model's raw citations.
+- PDFs: encrypted or damaged files return `422`, not `500`.
+- GitHub Actions pinned to commit SHAs; Deploy runs the CI workflow first.
+- Smaller items: empty cited answers refused; provider retries bounded by total time (`LLM_TOTAL_BUDGET_SECONDS`); 503 bodies no longer echo provider detail; concurrent first uploads give `409`; `EMBEDDING_DIMENSIONS` capped at 2000 (HNSW limit); JSON ingest checks the key before validating the body; the CLI validates `source_id`; Terraform rejects a missing Azure OpenAI endpoint at plan time; e2e test uses `ASKDOCS_URL` and covers authenticated ingest and delete; README gains API and complete deploy sections.
+
+Checked and left as is: the filtered vector query was flagged as able to return too few rows through the HNSW index, but its `id` tiebreak makes it an exact scan (verified with EXPLAIN), so it can't; a comment explains the trade-off.
+
+Not changed, by choice: tracing spans beyond one generation span, image digest pinning and container read-only hardening, and a committed `.terraform.lock.hcl` (needs `terraform init` with registry access).

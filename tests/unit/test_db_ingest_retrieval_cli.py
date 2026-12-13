@@ -267,3 +267,31 @@ def test_bootstrap_helpers_and_cli_subcommands(tmp_path: Path) -> None:
 
     with pytest.raises(SystemExit):
         main(["eval", "--strategies", "invalid-strategy"])
+
+
+def test_ingest_create_race_is_a_conflict_not_a_crash() -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    session = MagicMock()
+    session.scalars.return_value.one_or_none.return_value = None
+    session.flush.side_effect = IntegrityError("INSERT", {}, Exception("duplicate key"))
+    with pytest.raises(ConflictError, match="another request"):
+        ingest_document(
+            session,
+            FakeEmbedder(32),
+            source_id="doc-race",
+            title="Race",
+            content="# Race\n\nQuiet hours start at 10 PM.",
+            content_type="text/markdown",
+            now=datetime(2026, 12, 12, tzinfo=UTC),
+        )
+
+
+def test_cli_ingest_rejects_file_name_that_is_not_a_valid_source_id(tmp_path: Path) -> None:
+    doc_file = tmp_path / ("x" * 140 + ".md")
+    doc_file.write_text("# Long\nContent", encoding="utf-8")
+    with (
+        patch("askdocs.cli.load_settings", return_value=make_test_settings()),
+        pytest.raises(SystemExit, match="invalid source id"),
+    ):
+        main(["ingest", str(doc_file)])

@@ -195,3 +195,51 @@ def test_ragas_scorer_uses_configured_azure_deployment() -> None:
     embeddings = captured["relevancy"].embeddings  # type: ignore[attr-defined]
     assert embeddings.is_async is True
     assert embeddings.model == settings.azure_openai_embed_deployment
+
+
+class _HallucinatingLLM:
+    """Cites the retrieved chunk plus two ids that were never retrieved."""
+
+    name = "fake"
+
+    def generate(self, system_prompt: str, user_prompt: str) -> LLMResult:
+        parsed = RawLLMAnswer(answer="Quiet hours are 10 PM to 7 AM.", cited_chunk_ids=[1, 98, 99])
+        return LLMResult(parsed=parsed, tokens_in=0, tokens_out=0)
+
+
+def test_invalid_citation_rate_counts_ids_stripped_by_verification() -> None:
+    settings = make_test_settings(embedding_dimensions=64)
+    dataset = [EvalItem("a1", "answer: quiet hours?", ("house-rules",), "10 PM to 7 AM", False)]
+
+    summary = evaluate_strategy(
+        None,
+        dataset,
+        strategy=Strategy.SECTION_HYBRID,
+        settings=settings,
+        embedder=_StubEmbedder(),
+        llm=_HallucinatingLLM(),
+        tracer=Tracer(settings),
+        retriever=_StaticRetriever(),
+    )
+
+    # The answer still passes (chunk 1 is valid), but 2 of the 3 cited ids were invented.
+    assert summary.citation_recall == 1.0
+    assert summary.invalid_citation_rate == 0.667
+
+
+def test_invalid_citation_rate_is_zero_when_model_cites_only_retrieved_chunks() -> None:
+    settings = make_test_settings(embedding_dimensions=64)
+    dataset = [EvalItem("a1", "answer: quiet hours?", ("house-rules",), "10 PM to 7 AM", False)]
+
+    summary = evaluate_strategy(
+        None,
+        dataset,
+        strategy=Strategy.SECTION_HYBRID,
+        settings=settings,
+        embedder=_StubEmbedder(),
+        llm=_ScriptedLLM(),
+        tracer=Tracer(settings),
+        retriever=_StaticRetriever(),
+    )
+
+    assert summary.invalid_citation_rate == 0.0

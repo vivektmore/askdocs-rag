@@ -10,7 +10,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     provider: Literal["fake", "ollama", "azure"] = "fake"
-    embedding_dimensions: int = Field(default=1536, ge=64, le=4096)
+    # pgvector's HNSW index supports at most 2000 dimensions.
+    embedding_dimensions: int = Field(default=1536, ge=64, le=2000)
 
     host: str = "0.0.0.0"  # noqa: S104
     port: int = Field(default=8000, ge=1, le=65535)
@@ -54,6 +55,9 @@ class Settings(BaseSettings):
 
     llm_timeout_seconds: float = Field(default=25.0, ge=1.0, le=120.0)
     llm_max_retries: int = Field(default=3, ge=1, le=6)
+    # Total time one provider call may take across all retries (spec §8), so an outage
+    # fails fast instead of holding a worker thread for attempts x timeout.
+    llm_total_budget_seconds: float = Field(default=40.0, ge=1.0, le=300.0)
 
     price_input_per_1m_usd: float = Field(default=0.15, ge=0.0)
     price_output_per_1m_usd: float = Field(default=0.60, ge=0.0)

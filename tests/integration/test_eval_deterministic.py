@@ -66,7 +66,7 @@ def test_deterministic_40_question_eval_through_postgres(
             )
             results[strategy] = summary
             assert summary.total_questions == 40
-            assert summary.citation_validity == 1.0
+            assert summary.invalid_citation_rate == 0.0
             assert summary.avg_cost_usd == 0.0
 
     hybrid = results[Strategy.SECTION_HYBRID]

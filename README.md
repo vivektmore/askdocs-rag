@@ -65,32 +65,33 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) to ask questions, switch ret
 | Failure mode | Detection | System behavior |
 |---|---|---|
 | Question outside the corpus | Retrieval score below `MIN_VECTOR_SIMILARITY` / `MIN_HYBRID_VECTOR_FLOOR` | Skips LLM call, returns `refused: true`, `citations: []`, `cost_usd: 0.0` |
-| Model hallucinates or omits citations | Post-generation `verify_citations()` against retrieved chunk IDs | Strips invalid IDs; converts uncited answers to `refused: true` (`ungrounded_answer`) |
-| Prompt injection inside a document | Chunks wrapped in `<source>` data delimiters with untrusted-data system rule | Instructions inside policy text are treated as data, not commands |
+| Model hallucinates or omits citations | Post-generation `verify_citations()` against retrieved chunk IDs; the eval reports the share of cited IDs that were never retrieved | Strips invalid IDs; converts uncited or empty answers to `refused: true` (`ungrounded_answer`) |
+| Prompt injection inside a document | Chunks wrapped in `<source>` data delimiters with an untrusted-data system rule; `<source>` tags inside document text and headings are escaped so a document can't close its block | Instructions inside policy text are treated as data, not commands |
 | Re-ingesting an updated policy doc | `SHA-256` hash of the document's text, stored per `source_id` | Unchanged files are skipped; changed files replace both chunk sets (fixed and section) atomically in one transaction |
 | Over-long headings or titles | Section paths and titles clipped to the 255-character column width | Ingested normally instead of failing with a database error |
-| Scanned / image-only or oversized PDF | `pypdf` empty text check; `MAX_UPLOAD_BYTES` checked on the file part, and every request body capped before parsing | Unreadable or too-large files get `422`; bodies over the cap get `413` before anything is written to disk; the API key is checked first |
+| Scanned / image-only, password-protected, damaged or oversized PDF | `pypdf` empty-text and password checks; `MAX_UPLOAD_BYTES` checked on the file part, and every request body capped before parsing | Unreadable or too-large files get `422`; bodies over the cap get `413` before anything is written to disk; the API key is checked first |
 | Embedding dimension mismatch across providers | `askdocs bootstrap` inspects `pg_attribute` vector dimension | Fails fast with exact current vs. configured dimensions and recovery steps |
-| Upstream LLM / embedding 429 or timeout | `tenacity` bounded retry with exponential backoff; embeddings sent in batches of 64 | Retries transient errors within budget; persistent failures and malformed provider responses return `503` with `request_id` and an `outcome=error` row in `query_log` |
+| Upstream LLM / embedding 429 or timeout | `tenacity` retry with exponential backoff, capped by attempts (`LLM_MAX_RETRIES`) and total time (`LLM_TOTAL_BUDGET_SECONDS`); embeddings sent in batches of 64 | Retries transient errors within budget; persistent failures and malformed provider responses return a generic `503` with `request_id` (details go to the log) and an `outcome=error` row in `query_log` |
 | Public `/ask` abuse | In-memory fixed-window (60 s) rate limiter per client IP (`RATE_LIMIT_PER_MINUTE`); behind a proxy the IP comes from `X-Forwarded-For` (`TRUSTED_PROXY_HOPS`, 1 on Azure) | Returns `429 Too Many Requests` without hitting upstream providers |
+| Two first-time uploads of the same `source_id` at once | Unique constraint on `documents.source_id` | The second gets `409 Conflict` and can retry |
 | Slow LLM call during `/ask` | Retrieval uses its own short read session; the audit row is written after the answer | No database transaction is held open while the model generates |
 
 ## Numbers
 
 Measured on `2026-12-13` through real Postgres (pgvector + `tsvector`, Testcontainers) with the deterministic `fake` provider over all 40 questions in `evals/dataset.json` (30 answerable, 10 unanswerable) and the `.env.example` thresholds:
 
-- **Automated test suite:** 60 unit, contract and Testcontainers Postgres tests (Postgres tests need Docker; 2 Ragas wiring tests skip without `--extra eval`), plus 1 compose e2e smoke test in CI
-- **Branch coverage (`src/askdocs`):** 93% with the eval extra installed, about 91% in CI without it (enforced floor: 80%)
+- **Automated test suite:** 75 unit, contract and Testcontainers Postgres tests (Postgres tests need Docker; 2 Ragas wiring tests skip without `--extra eval`), plus 2 compose e2e tests in CI
+- **Branch coverage (`src/askdocs`):** about 92% in CI (enforced floor: 80%)
 
 ### Retrieval & refusal evaluation (`evals/dataset.json`, 40 questions, `PROVIDER=fake`)
 
-| Strategy | Retrieval Recall@5 | Citation Recall | False Refusals | Refusal Accuracy | Valid Citation Rate | Median Latency (ms) |
+| Strategy | Retrieval Recall@5 | Citation Recall | False Refusals | Refusal Accuracy | Invalid Citations | Median Latency (ms) |
 |---|---|---|---|---|---|---|
-| `fixed-vector` | 96.7% | 50.0% | 50.0% | 100.0% | 100.0% | 2.1 |
-| `section-vector` | 96.7% | 53.3% | 46.7% | 90.0% | 100.0% | 1.7 |
-| `section-hybrid` | 100.0% | 86.7% | 13.3% | 90.0% | 100.0% | 6.5 |
+| `fixed-vector` | 96.7% | 50.0% | 50.0% | 100.0% | 0.0% | 2.9 |
+| `section-vector` | 96.7% | 53.3% | 46.7% | 90.0% | 0.0% | 3.2 |
+| `section-hybrid` | 100.0% | 86.7% | 13.3% | 90.0% | 0.0% | 8.9 |
 
-How to read it: **Retrieval Recall@5** counts answerable questions where an expected document is among the 5 retrieved chunks (the corpus has only 8 documents, so this is easy). **Citation Recall** counts answerable questions that were answered with a citation to an expected document, and **False Refusals** counts answerable questions the pipeline refused (relevance gate, model refusal or missing citation). The `fake` embedder is a hashing bag-of-words, so these numbers show the pipeline's behaviour, not real model quality; cost is $0 because nothing calls a paid model. The table is from 1536-dim embeddings with the `.env.example` thresholds (0.20 / 0.10); the CI test runs the same harness at 64 dims and checks floors rather than these exact values.
+How to read it: **Retrieval Recall@5** counts answerable questions where an expected document is among the 5 retrieved chunks (the corpus has only 8 documents, so this is easy). **Citation Recall** counts answerable questions that were answered with a citation to an expected document, and **False Refusals** counts answerable questions the pipeline refused (relevance gate, model refusal or missing citation). **Invalid Citations** is the share of chunk IDs the model cited that were never retrieved, measured before verification strips them; the `fake` model only cites what it was given, so it is 0% here, and it is the column to watch with a real model. The `fake` embedder is a hashing bag-of-words, so these numbers show the pipeline's behaviour, not real model quality; cost is $0 because nothing calls a paid model. The table is from 1536-dim embeddings with the `.env.example` thresholds (0.20 / 0.10); the CI test runs the same harness at 64 dims and checks floors rather than these exact values.
 
 To compute LLM-judge Ragas metrics (**Faithfulness**, **Answer Relevancy**, **Context Recall**) and write `evals/latest_results.json`, set `PROVIDER=azure` or `PROVIDER=ollama`; the judge uses that same provider's chat and embedding models. Ragas scores only the answered questions, with the full retrieved chunk texts as context. Rows the judge can't score (bad JSON, `NaN`) are skipped and counted in the table. Set `RAGAS_DO_NOT_TRACK=true` to turn off Ragas usage telemetry.
 
@@ -138,21 +139,43 @@ askdocs-rag/
 - [ADR 0004 — Relevance threshold gate and post-generation citation verification](docs/adr/0004-citation-verification-and-refusal-gate.md)
 - [ADR 0005 — Self-hosted Langfuse local profile and lean Azure Container Apps sidecar](docs/adr/0005-langfuse-local-profile-and-azure-sidecar.md)
 
+## API
+
+| Method & path | Auth | What it does |
+|---|---|---|
+| `GET /` | none | Web UI |
+| `GET /health` | none | `200` when the database answers, else `503` |
+| `POST /ask` | none (rate-limited per IP) | `{"question": "...", "strategy": "section-hybrid"}` → answer, citations, cost and latency |
+| `GET /documents` | none | Lists ingested documents with chunk counts |
+| `POST /documents` | `Authorization: Bearer <key>` | JSON `{"source_id", "title", "content"}` (Markdown) |
+| `POST /documents/upload` | `Authorization: Bearer <key>` | Multipart `source_id`, optional `title`, `file` (`.md` or text-based `.pdf`) |
+| `DELETE /documents/{source_id}` | `Authorization: Bearer <key>` | Removes a document and its chunks |
+
+`source_id` must match `^[a-z0-9][a-z0-9_-]{1,127}$`. Interactive docs are at `/docs`.
+
 ## Deploy to Azure
 
-Provision the scale-to-zero Azure Container App (`ca-askdocs-rag` in `rg-askdocs-rag`) and OIDC GitHub Actions identity with Terraform:
+You need an Azure subscription, an Azure OpenAI resource with chat and embedding deployments, and the image published to GHCR first.
 
-```bash
-cd infra
-terraform init
-terraform apply -var="github_repo=vivektmore/askdocs-rag"
-```
+1. **Publish the image.** Push a version tag (`git tag v0.1.0 && git push --tags`) or run **Deploy** manually. The workflow runs every CI check first, then pushes `ghcr.io/vivektmore/askdocs-rag`. Make the GHCR package public: the Container App pulls it without registry credentials. On this first run the workflow's `deploy` job fails, because the Container App and the GitHub secrets don't exist yet; that's expected.
+2. **Provision with Terraform** (scale-to-zero Container App `ca-askdocs-rag` in `rg-askdocs-rag`, plus an OIDC identity for GitHub Actions). Pass your own values on the command line or in an untracked `*.tfvars` file (git-ignored), never in the repo:
+   ```bash
+   cd infra
+   terraform init
+   terraform apply \
+     -var="subscription_id=<your-subscription-id>" \
+     -var="image=ghcr.io/vivektmore/askdocs-rag:<sha-tag>" \
+     -var="bootstrap_api_key=<new-random-key>" \
+     -var="azure_openai_endpoint=https://<your-resource>.openai.azure.com/" \
+     -var="azure_openai_api_key=<key>"
+   ```
+3. **Configure GitHub.** Create a `production` environment with the secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (from the Terraform outputs) and `ASKDOCS_APP_URL`. Later tags then build, roll out a new revision and verify `/health` and `/ask` via `scripts/smoke.py`.
 
-Push a version tag (`git tag v0.1.0 && git push --tags`) or trigger **Deploy** manually in GitHub Actions to build and publish `ghcr.io/vivektmore/askdocs-rag`, roll out a new Container App revision, and verify `/health` and `/ask` via `scripts/smoke.py`.
+Before showing live answers, tune the refusal thresholds for your embedding model (see the next steps below).
 
 ## Possible next steps
 
-- Tune `MIN_VECTOR_SIMILARITY` / `MIN_HYBRID_VECTOR_FLOOR` against Azure OpenAI or Ollama embeddings with the eval harness (the defaults are tuned for the `fake` provider), and tighten the hybrid gate so the full-text side can't carry weak matches
+- Tune `MIN_VECTOR_SIMILARITY` / `MIN_HYBRID_VECTOR_FLOOR` against Azure OpenAI or Ollama embeddings with the eval harness (`.env.example` holds values tuned for the `fake` provider; the code defaults 0.35 / 0.25 used on Azure are untuned starting points), and tighten the hybrid gate so the full-text side can't carry weak matches
 - Cross-encoder reranker over top-20 hybrid candidates for higher precision on dense multi-clause policies
 - Multi-turn conversation memory with standalone follow-up query rewriting
 - OCR pipeline for scanned/image-only PDF leases and addenda

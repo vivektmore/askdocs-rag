@@ -40,7 +40,7 @@ def test_eval_dataset_structure_and_formatting(tmp_path: Path, now_utc: datetime
         citation_recall=0.9,
         false_refusal_rate=0.033,
         refusal_accuracy=1.0,
-        citation_validity=1.0,
+        invalid_citation_rate=0.0,
         faithfulness=0.95,
         answer_relevancy=0.92,
         context_recall=0.94,

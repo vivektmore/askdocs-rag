@@ -24,6 +24,11 @@ variable "provider_kind" {
   type        = string
   default     = "azure"
   description = "LLM/embedding provider: azure or fake."
+
+  validation {
+    condition     = contains(["azure", "fake"], var.provider_kind)
+    error_message = "provider_kind must be \"azure\" or \"fake\"."
+  }
 }
 
 variable "azure_openai_endpoint" {

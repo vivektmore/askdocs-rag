@@ -36,10 +36,10 @@ def test_fake_embedder_deterministic_and_normalized() -> None:
 def test_fake_llm_extractive_answer_and_refusal() -> None:
     llm = FakeLLMProvider()
     prompt = (
-        "Question: What are quiet hours?\n\n"
+        "Sources:\n"
         '<source id="7" doc="Tenant Handbook" section="Quiet Hours">\n'
         "Quiet hours are 10:00 PM to 7:00 AM Sunday through Thursday.\n"
-        "</source>"
+        "</source>\n\nQuestion: What are quiet hours?"
     )
     res = llm.generate("sys", prompt)
     assert res.parsed.refused is False
@@ -47,10 +47,10 @@ def test_fake_llm_extractive_answer_and_refusal() -> None:
     assert "10:00 PM" in res.parsed.answer
 
     no_overlap = (
-        "Question: What is the rooftop helipad schedule?\n\n"
+        "Sources:\n"
         '<source id="7" doc="Tenant Handbook" section="Quiet Hours">\n'
         "Quiet hours are 10:00 PM to 7:00 AM.\n"
-        "</source>"
+        "</source>\n\nQuestion: What is the rooftop helipad schedule?"
     )
     refused = llm.generate("sys", no_overlap)
     assert refused.parsed.refused is True
@@ -241,3 +241,24 @@ def test_malformed_provider_responses_raise_provider_error() -> None:
         pytest.raises(ProviderError),
     ):
         OllamaEmbedder(make_test_settings(provider="ollama")).embed(["a"])
+
+
+def test_post_json_stops_retrying_when_the_time_budget_runs_out() -> None:
+    from askdocs.providers import _post_json
+
+    # Scripted app clock: start, then 5 s and 11 s elapsed at the 2nd and 3rd attempts.
+    clock = iter([0.0, 0.0, 5.0, 11.0])
+    with (
+        patch("askdocs.providers._clock", side_effect=lambda: next(clock, 11.0)),
+        patch("askdocs.providers.httpx.post", side_effect=httpx.ConnectError("down")) as post,
+        patch("tenacity.nap.time.sleep"),
+        pytest.raises(ProviderError, match="budget exhausted") as err,
+    ):
+        _post_json(
+            "https://example.invalid", {}, headers={}, timeout_s=25.0, max_retries=6, budget_s=10.0
+        )
+    # Two attempts ran (6 were allowed); the third found the 10 s budget spent.
+    assert post.call_count == 2
+    # Each attempt's timeout was capped to what was left of the budget.
+    assert [c.kwargs["timeout"] for c in post.call_args_list] == [10.0, 5.0]
+    assert isinstance(err.value.__cause__, httpx.ConnectError)

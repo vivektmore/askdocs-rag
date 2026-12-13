@@ -131,3 +131,20 @@ def test_estimate_cost_and_mask_preview() -> None:
     assert "555-0142" not in masked
     assert "[redacted-email]" in masked
     assert "[redacted-phone]" in masked
+
+
+def test_cited_but_empty_answer_is_treated_as_ungrounded() -> None:
+    chunk = RetrievedChunk(
+        chunk_id=3,
+        source_id="03-pet-policy",
+        title="Pet Policy",
+        section="Fees",
+        content="Monthly pet rent is $45.",
+        vector_score=0.8,
+    )
+    raw = RawLLMAnswer(answer="   ", cited_chunk_ids=[3], refused=False)
+    answer, refused, reason, citations = verify_citations(raw, [chunk])
+    assert refused is True
+    assert reason == "ungrounded_answer"
+    assert citations == []
+    assert answer == REFUSAL_MESSAGE

@@ -120,7 +120,7 @@ def verify_citations(
                 )
             )
 
-    if not citations:
+    if not citations or not raw.answer.strip():
         return REFUSAL_MESSAGE, True, "ungrounded_answer", []
     return raw.answer.strip(), False, None, citations
 

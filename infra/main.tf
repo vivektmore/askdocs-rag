@@ -226,6 +226,17 @@ resource "azurerm_container_app" "app" {
 
   lifecycle {
     ignore_changes = [template[0].container[1].image]
+
+    # Fail at plan time instead of deploying an app that crash-loops on settings validation.
+    precondition {
+      condition     = var.provider_kind != "azure" || length(trimspace(var.azure_openai_endpoint)) > 0
+      error_message = "azure_openai_endpoint is required when provider_kind = \"azure\"."
+    }
+
+    precondition {
+      condition     = var.provider_kind != "azure" || !contains(["", "unused"], trimspace(var.azure_openai_api_key))
+      error_message = "azure_openai_api_key is required when provider_kind = \"azure\"."
+    }
   }
 }
 

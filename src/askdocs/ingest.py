@@ -6,17 +6,20 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from pypdf import PdfReader
+from pypdf import PasswordType, PdfReader
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from askdocs.chunking import chunk_by_section, chunk_fixed, clip_label
 from askdocs.db import Chunk, Document
-from askdocs.errors import NotFoundError, ValidationError
+from askdocs.errors import ConflictError, NotFoundError, ValidationError
 from askdocs.models import ChunkingMode, DocumentOut, IngestResult
 from askdocs.providers import Embedder
 
 _TITLE_RE = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
+# documents.source_id is VARCHAR(128); one slug rule for the API and the CLI.
+SOURCE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,127}$")
 
 
 def sha256_text(content: str) -> str:
@@ -34,11 +37,18 @@ def extract_pdf_text(raw_bytes: bytes) -> str:
         reader = PdfReader(io.BytesIO(raw_bytes))
     except Exception as exc:
         raise ValidationError("uploaded file is not a valid PDF") from exc
+    # PDFs with only an owner password ("restrict editing") open with an empty user password.
+    if reader.is_encrypted and reader.decrypt("") == PasswordType.NOT_DECRYPTED:
+        raise ValidationError("password-protected PDFs are not supported")
     pages: list[str] = []
-    for idx, page in enumerate(reader.pages, start=1):
-        text = (page.extract_text() or "").strip()
-        if text:
-            pages.append(f"## Page {idx}\n\n{text}")
+    try:
+        for idx, page in enumerate(reader.pages, start=1):
+            text = (page.extract_text() or "").strip()
+            if text:
+                pages.append(f"## Page {idx}\n\n{text}")
+    except Exception as exc:
+        # pypdf raises many types on damaged page trees/streams; all mean "can't read it".
+        raise ValidationError("uploaded PDF could not be read (damaged or unsupported)") from exc
     combined = "\n\n".join(pages).strip()
     if not combined:
         raise ValidationError(
@@ -91,7 +101,13 @@ def ingest_document(
             updated_at=now,
         )
         session.add(doc)
-        session.flush()
+        try:
+            session.flush()
+        except IntegrityError as exc:
+            # Another request created the same source_id between our SELECT and INSERT.
+            raise ConflictError(
+                f"document {source_id!r} is being ingested by another request; retry"
+            ) from exc
         status = "created"
     else:
         doc = existing

@@ -5,12 +5,19 @@ import itertools
 import json
 import math
 import re
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx
-from tenacity import Retrying, retry_if_exception_type, stop_after_attempt, wait_exponential
+from tenacity import (
+    Retrying,
+    retry_if_exception_type,
+    stop_after_attempt,
+    stop_before_delay,
+    wait_exponential,
+)
 
 from askdocs.config import Settings
 from askdocs.errors import ProviderError
@@ -144,8 +151,10 @@ class FakeLLMProvider:
                 tokens_out=12,
             )
 
-        q_match = re.search(r"Question:\s*(.+)$", user_prompt.strip(), re.MULTILINE)
-        question = q_match.group(1) if q_match else ""
+        # The question is always the prompt's last line; a "Question:" line inside a
+        # document must not be mistaken for it.
+        _, sep, question = user_prompt.strip().rpartition("\nQuestion:")
+        question = question.strip() if sep else ""
         boilerplate = _STOPWORDS | {
             "swanvik",
             "commons",
@@ -221,6 +230,10 @@ class _RetryableHTTP(Exception):
     pass
 
 
+def _clock() -> float:
+    return time.monotonic()
+
+
 def _post_json(
     url: str,
     payload: dict[str, object],
@@ -228,11 +241,25 @@ def _post_json(
     headers: dict[str, str],
     timeout_s: float,
     max_retries: int,
+    budget_s: float | None = None,
 ) -> dict[str, object]:
+    """POST with retries, bounded by attempts and (if given) a total wall-clock budget."""
+    deadline = _clock() + budget_s if budget_s is not None else None
+    last_error: list[Exception] = []
+
     def _once() -> dict[str, object]:
+        attempt_timeout = timeout_s
+        if deadline is not None:
+            remaining = deadline - _clock()
+            if remaining <= 0:
+                cause = last_error[-1] if last_error else None
+                raise ProviderError("provider unavailable: retry time budget exhausted") from cause
+            # httpx applies this per phase (connect/read/write), so it bounds each phase.
+            attempt_timeout = min(timeout_s, remaining)
         try:
-            resp = httpx.post(url, json=payload, headers=headers, timeout=timeout_s)
+            resp = httpx.post(url, json=payload, headers=headers, timeout=attempt_timeout)
         except httpx.HTTPError as exc:
+            last_error.append(exc)
             raise _RetryableHTTP(str(exc)) from exc
         if resp.status_code in {429, 500, 502, 503, 504}:
             raise _RetryableHTTP(f"HTTP {resp.status_code}")
@@ -248,7 +275,10 @@ def _post_json(
 
     try:
         for attempt in Retrying(
-            stop=stop_after_attempt(max_retries),
+            stop=(
+                stop_after_attempt(max_retries)
+                | stop_before_delay(budget_s if budget_s is not None else math.inf)
+            ),
             wait=wait_exponential(multiplier=0.5, min=0.5, max=4.0),
             retry=retry_if_exception_type(_RetryableHTTP),
             reraise=True,
@@ -256,7 +286,7 @@ def _post_json(
             with attempt:
                 return _once()
     except _RetryableHTTP as exc:
-        raise ProviderError(f"provider unavailable after {max_retries} attempts: {exc}") from exc
+        raise ProviderError(f"provider unavailable after retries: {exc}") from exc
     raise ProviderError("provider request failed")
 
 
@@ -272,6 +302,7 @@ class AzureOpenAIEmbedder:
         self._deployment = settings.azure_openai_embed_deployment
         self._timeout = settings.llm_timeout_seconds
         self._retries = settings.llm_max_retries
+        self._budget = settings.llm_total_budget_seconds
 
     @property
     def name(self) -> str:
@@ -291,6 +322,7 @@ class AzureOpenAIEmbedder:
                 headers={"api-key": self._key, "Content-Type": "application/json"},
                 timeout_s=self._timeout,
                 max_retries=self._retries,
+                budget_s=self._budget,
             )
             payload: Any = data
             try:
@@ -321,6 +353,7 @@ class AzureOpenAILLM:
         self._deployment = settings.azure_openai_chat_deployment
         self._timeout = settings.llm_timeout_seconds
         self._retries = settings.llm_max_retries
+        self._budget = settings.llm_total_budget_seconds
 
     @property
     def name(self) -> str:
@@ -344,6 +377,7 @@ class AzureOpenAILLM:
             headers={"api-key": self._key, "Content-Type": "application/json"},
             timeout_s=self._timeout,
             max_retries=self._retries,
+            budget_s=self._budget,
         )
         payload: Any = data
         try:
@@ -366,6 +400,7 @@ class OllamaEmbedder:
         self._model = settings.ollama_embed_model
         self._timeout = settings.llm_timeout_seconds
         self._retries = settings.llm_max_retries
+        self._budget = settings.llm_total_budget_seconds
 
     @property
     def name(self) -> str:
@@ -380,6 +415,7 @@ class OllamaEmbedder:
                 headers={"Content-Type": "application/json"},
                 timeout_s=self._timeout,
                 max_retries=self._retries,
+                budget_s=self._budget,
             )
             payload: Any = data
             try:
@@ -398,6 +434,7 @@ class OllamaLLM:
         self._model = settings.ollama_chat_model
         self._timeout = settings.llm_timeout_seconds
         self._retries = settings.llm_max_retries
+        self._budget = settings.llm_total_budget_seconds
 
     @property
     def name(self) -> str:
@@ -419,6 +456,7 @@ class OllamaLLM:
             headers={"Content-Type": "application/json"},
             timeout_s=self._timeout,
             max_retries=self._retries,
+            budget_s=self._budget,
         )
         message = data.get("message")
         if not isinstance(message, dict) or "content" not in message:

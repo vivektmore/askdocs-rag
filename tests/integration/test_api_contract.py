@@ -114,7 +114,9 @@ def test_ask_endpoint_success_rate_limit_and_provider_error() -> None:
     ):
         r_err = err_client.post("/ask", json={"question": "What are quiet hours?"})
         assert r_err.status_code == 503
-        assert "upstream timeout" in r_err.json()["error"]
+        # The provider's own detail (which can quote model output) is logged, not returned.
+        assert "upstream timeout" not in r_err.json()["error"]
+        assert "provider is unavailable" in r_err.json()["error"]
 
 
 def test_documents_crud_auth_and_upload_validation() -> None:
@@ -404,3 +406,35 @@ def test_upload_rejects_source_id_longer_than_column() -> None:
             files={"file": ("doc.md", b"# Doc\n\nText.", "text/markdown")},
         )
     assert res.status_code == 422
+
+
+def test_json_ingest_checks_api_key_before_validating_the_body() -> None:
+    client = TestClient(build_app(make_test_settings(), _mock_engines()))
+    res = client.post("/documents", json={"not": "a document"})
+    assert res.status_code == 401
+    assert "detail" not in res.json()  # no request-schema description for anonymous callers
+
+
+def test_ingest_race_on_new_source_id_maps_to_409() -> None:
+    client = TestClient(build_app(make_test_settings(), _mock_engines()))
+    with (
+        patch("askdocs.api.Session"),
+        patch("askdocs.api.verify_api_key", return_value="admin"),
+        patch(
+            "askdocs.api.ingest_document",
+            side_effect=ConflictError("document 'new-doc' is being ingested by another request"),
+        ),
+    ):
+        res = client.post(
+            "/documents",
+            headers={"Authorization": "Bearer k"},
+            json={"source_id": "new-doc", "title": "New", "content": "# New\nBody"},
+        )
+    assert res.status_code == 409
+
+
+def test_upload_without_key_gets_401_even_when_form_fields_are_missing() -> None:
+    client = TestClient(build_app(make_test_settings(), _mock_engines()))
+    res = client.post("/documents/upload", data={"source_id": "doc"})
+    assert res.status_code == 401
+    assert "detail" not in res.json()

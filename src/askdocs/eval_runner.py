@@ -40,7 +40,7 @@ class StrategySummary:
     citation_recall: float
     false_refusal_rate: float
     refusal_accuracy: float
-    citation_validity: float
+    invalid_citation_rate: float
     faithfulness: float | None
     answer_relevancy: float | None
     context_recall: float | None
@@ -102,6 +102,8 @@ def evaluate_strategy(
     - retrieval_recall_at_k: answerable questions where an expected source is in the top-k chunks.
     - citation_recall: answerable questions answered with a citation to an expected source.
     - false_refusal_rate: answerable questions the pipeline refused.
+    - invalid_citation_rate: chunk ids the model cited that were not among the retrieved
+      chunks, over all ids it cited (measured before verify_citations strips them).
     - Ragas judges only answered (non-refused) answerable questions, using the full retrieved
       chunk texts as contexts.
     """
@@ -112,8 +114,8 @@ def evaluate_strategy(
     answerable_total = 0
     refusal_correct = 0
     refusal_total = 0
-    valid_citation_answers = 0
-    non_refused_answers = 0
+    cited_ids_total = 0
+    cited_ids_invalid = 0
     latencies: list[float] = []
     costs: list[float] = []
     ragas_rows: list[RagasRow] = []
@@ -131,6 +133,9 @@ def evaluate_strategy(
         resp = result.response
         latencies.append(resp.latency_ms)
         costs.append(resp.cost_usd)
+        retrieved_ids = {c.chunk_id for c in result.retrieved}
+        cited_ids_total += len(result.raw_cited_ids)
+        cited_ids_invalid += sum(1 for cid in result.raw_cited_ids if cid not in retrieved_ids)
 
         if item.should_refuse:
             refusal_total += 1
@@ -145,9 +150,6 @@ def evaluate_strategy(
         if resp.refused:
             false_refusals += 1
             continue
-        non_refused_answers += 1
-        if resp.citations:
-            valid_citation_answers += 1
         if expected.intersection(c.source_id for c in resp.citations):
             citation_hits += 1
         ragas_rows.append(
@@ -175,7 +177,7 @@ def evaluate_strategy(
         citation_recall=_ratio(citation_hits, answerable_total),
         false_refusal_rate=_ratio(false_refusals, answerable_total),
         refusal_accuracy=_ratio(refusal_correct, refusal_total),
-        citation_validity=_ratio(valid_citation_answers, non_refused_answers),
+        invalid_citation_rate=_ratio(cited_ids_invalid, cited_ids_total),
         faithfulness=ragas.faithfulness,
         answer_relevancy=ragas.answer_relevancy,
         context_recall=ragas.context_recall,
@@ -286,9 +288,9 @@ def format_markdown_table(summaries: list[StrategySummary]) -> str:
     """Render evaluation summaries as a README-ready Markdown comparison table."""
     header = (
         "| Strategy | Retrieval Recall@k | Citation Recall | False Refusals | "
-        "Refusal Accuracy | Faithfulness | Answer Relevancy | Context Recall | "
-        "Median Latency | Avg Cost / Query |\n"
-        "|---|---|---|---|---|---|---|---|---|---|"
+        "Refusal Accuracy | Invalid Citations | Faithfulness | Answer Relevancy | "
+        "Context Recall | Median Latency | Avg Cost / Query |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|"
     )
     lines = [header]
     for s in summaries:
@@ -299,7 +301,8 @@ def format_markdown_table(summaries: list[StrategySummary]) -> str:
             rec += f" ({s.ragas_rows_failed} rows failed)"
         lines.append(
             f"| `{s.strategy}` | {s.retrieval_recall_at_k:.1%} | {s.citation_recall:.1%} | "
-            f"{s.false_refusal_rate:.1%} | {s.refusal_accuracy:.1%} | {faith} | {rel} | {rec} | "
+            f"{s.false_refusal_rate:.1%} | {s.refusal_accuracy:.1%} | "
+            f"{s.invalid_citation_rate:.1%} | {faith} | {rel} | {rec} | "
             f"{s.median_latency_ms:.1f} ms | ${s.avg_cost_usd:.5f} |"
         )
     return "\n".join(lines)

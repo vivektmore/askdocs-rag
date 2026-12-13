@@ -22,7 +22,7 @@ from askdocs.eval_runner import (
     make_ragas_scorer,
     save_results,
 )
-from askdocs.ingest import extract_pdf_text, extract_title, ingest_document
+from askdocs.ingest import SOURCE_ID_RE, extract_pdf_text, extract_title, ingest_document
 from askdocs.models import Strategy
 from askdocs.providers import build_providers
 from askdocs.tracing import Tracer
@@ -104,6 +104,11 @@ def main(argv: list[str] | None = None) -> None:
         if not path.is_file():
             raise SystemExit(f"file not found: {path}")
         source_id = args.source_id or path.stem.lower().replace(" ", "-")
+        if not SOURCE_ID_RE.match(source_id):
+            raise SystemExit(
+                f"invalid source id {source_id!r}: use --source-id with lowercase letters, "
+                "digits, '-' or '_' (2-128 characters)"
+            )
         if path.suffix.lower() == ".pdf":
             text = extract_pdf_text(path.read_bytes())
             content_type = "application/pdf"

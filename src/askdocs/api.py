@@ -1,7 +1,6 @@
 """FastAPI application: grounded Q&A, document ingestion, health check, and lightweight UI."""
 
 import logging
-import re
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -9,7 +8,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, Header, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -28,6 +27,7 @@ from askdocs.errors import (
     ValidationError,
 )
 from askdocs.ingest import (
+    SOURCE_ID_RE,
     delete_document,
     extract_pdf_text,
     extract_title,
@@ -52,7 +52,6 @@ from askdocs.tracing import Tracer
 
 logger = logging.getLogger("askdocs.api")
 _STATIC_HTML = Path(__file__).resolve().parent / "static" / "index.html"
-_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,127}$")  # documents.source_id is 128 chars
 
 
 def _status_for(exc: AskDocsError) -> int:
@@ -210,9 +209,16 @@ def build_app(
         status = _status_for(exc)
         headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
         body: dict[str, str] = {"error": str(exc)}
-        if isinstance(exc, ProviderError) and exc.request_id:
-            body["request_id"] = exc.request_id
-            headers = {"X-Request-ID": exc.request_id}
+        if isinstance(exc, ProviderError):
+            # Provider detail can quote raw model output: log it, don't show it to the public.
+            logger.warning(
+                "provider error",
+                extra={"fields": {"request_id": exc.request_id, "detail": str(exc)}},
+            )
+            body = {"error": "the AI provider is unavailable, please try again shortly"}
+            if exc.request_id:
+                body["request_id"] = exc.request_id
+                headers = {"X-Request-ID": exc.request_id}
         return JSONResponse(body, status_code=status, headers=headers)
 
     @app.exception_handler(Exception)
@@ -313,12 +319,13 @@ def build_app(
         with Session(engines.read) as session:
             return DocumentListResponse(documents=list_documents(session))
 
-    @app.post("/documents", response_model=IngestResult)
-    def post_document_json(
-        body: IngestRequest,
-        authorization: str | None = Header(default=None),
-    ) -> IngestResult:
+    def _key_dependency(authorization: str | None = Header(default=None)) -> None:
+        # Dependencies run before body validation, so a caller without a key gets a 401,
+        # not a 422 that describes the request schema.
         _require_key(authorization)
+
+    @app.post("/documents", response_model=IngestResult, dependencies=[Depends(_key_dependency)])
+    def post_document_json(body: IngestRequest) -> IngestResult:
         with Session(engines.write) as session, session.begin():
             return ingest_document(
                 session,
@@ -330,15 +337,17 @@ def build_app(
                 now=datetime.now(UTC),
             )
 
-    @app.post("/documents/upload", response_model=IngestResult)
+    @app.post(
+        "/documents/upload",
+        response_model=IngestResult,
+        dependencies=[Depends(_key_dependency)],
+    )
     async def upload_document(
         source_id: str = Form(...),
         title: str | None = Form(default=None),
         file: UploadFile = File(...),  # noqa: B008
-        authorization: str | None = Header(default=None),
     ) -> IngestResult:
-        await run_in_threadpool(_require_key, authorization)
-        if not _SLUG_RE.match(source_id):
+        if not SOURCE_ID_RE.match(source_id):
             raise ValidationError("source_id must match ^[a-z0-9][a-z0-9_-]{1,127}$")
         # The middleware caps the whole body; read one byte past the file limit so the
         # file part is checked exactly without loading more of it into memory.
@@ -347,13 +356,10 @@ def build_app(
             raise ValidationError(f"file exceeds {settings.max_upload_bytes} byte limit")
         filename = (file.filename or "").lower()
         is_pdf = filename.endswith(".pdf") or file.content_type == "application/pdf"
-        # Auth, PDF parsing, embedding and DB writes are blocking: keep them off the event loop.
-        return await run_in_threadpool(_ingest_upload, source_id, title, raw, is_pdf, authorization)
+        # PDF parsing, embedding and DB writes are blocking: keep them off the event loop.
+        return await run_in_threadpool(_ingest_upload, source_id, title, raw, is_pdf)
 
-    def _ingest_upload(
-        source_id: str, title: str | None, raw: bytes, is_pdf: bool, authorization: str | None
-    ) -> IngestResult:
-        _require_key(authorization)
+    def _ingest_upload(source_id: str, title: str | None, raw: bytes, is_pdf: bool) -> IngestResult:
         if is_pdf:
             text_content = extract_pdf_text(raw)
             content_type = "application/pdf"

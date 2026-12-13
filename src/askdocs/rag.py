@@ -1,5 +1,7 @@
 """RAG orchestration: retrieve -> relevance gate -> prompt -> LLM -> citation check -> log."""
 
+import html
+import re
 import time
 import uuid
 from collections.abc import Callable, Sequence
@@ -35,10 +37,27 @@ def load_system_prompt() -> str:
     return _PROMPT_PATH.read_text(encoding="utf-8").strip()
 
 
+_SOURCE_TAG_RE = re.compile(r"<(\s*/?\s*source)", re.IGNORECASE)
+
+
+def _fence_body(text: str) -> str:
+    """Neutralise <source>/</source> tags in document text so it can't leave its block.
+
+    Only the tag is escaped; other characters reach the model unchanged, so answers that
+    quote the source stay readable.
+    """
+    return _SOURCE_TAG_RE.sub(r"&lt;\1", text)
+
+
+def _fence_attr(text: str) -> str:
+    """Escape a value placed inside a tag attribute (quotes and angle brackets)."""
+    return html.escape(text, quote=True)
+
+
 def build_user_prompt(question: str, chunks: Sequence[RetrievedChunk]) -> str:
     blocks = [
-        f'<source id="{c.chunk_id}" doc="{c.source_id}" section="{c.section}">\n'
-        f"{c.content}\n</source>"
+        f'<source id="{c.chunk_id}" doc="{_fence_attr(c.source_id)}" '
+        f'section="{_fence_attr(c.section)}">\n{_fence_body(c.content)}\n</source>'
         for c in chunks
     ]
     joined = "\n\n".join(blocks)
@@ -54,6 +73,9 @@ class RagResult:
 
     response: AskResponse
     retrieved: list[RetrievedChunk]
+    # Chunk ids the model cited before verification stripped unknown ones (empty when the
+    # model was not called or refused); lets the eval measure hallucinated citations.
+    raw_cited_ids: tuple[int, ...] = ()
 
 
 def make_retrieve(
@@ -101,6 +123,7 @@ def run_rag(
         )
         tokens_in = 0
         tokens_out = 0
+        raw_cited_ids: tuple[int, ...] = ()
         if not passes_relevance_gate(
             chunks,
             strategy,
@@ -115,6 +138,8 @@ def run_rag(
             llm_res = llm.generate(load_system_prompt(), build_user_prompt(question, chunks))
             tokens_in = llm_res.tokens_in
             tokens_out = llm_res.tokens_out
+            if not llm_res.parsed.refused:
+                raw_cited_ids = tuple(llm_res.parsed.cited_chunk_ids)
             answer, refused, refusal_reason, citations = verify_citations(llm_res.parsed, chunks)
     except ProviderError as exc:
         exc.request_id = request_id
@@ -156,7 +181,7 @@ def run_rag(
         tokens_out=tokens_out,
         cost_usd=cost_usd,
     )
-    return RagResult(response=response, retrieved=list(chunks))
+    return RagResult(response=response, retrieved=list(chunks), raw_cited_ids=raw_cited_ids)
 
 
 def write_query_log(

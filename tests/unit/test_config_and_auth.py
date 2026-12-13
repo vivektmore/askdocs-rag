@@ -81,3 +81,9 @@ def test_rate_limiter_is_thread_safe() -> None:
     for t in threads:
         t.join()
     assert sum(allowed) == 100
+
+
+def test_settings_reject_dimensions_the_hnsw_index_cannot_hold() -> None:
+    with pytest.raises(ValidationError, match="embedding_dimensions"):
+        make_test_settings(embedding_dimensions=3072)
+    assert make_test_settings(embedding_dimensions=2000).embedding_dimensions == 2000
