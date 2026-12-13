@@ -6,6 +6,15 @@ from dataclasses import dataclass
 from askdocs.models import ChunkingMode
 
 _HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
+SECTION_MAX_CHARS = 255  # width of chunks.section
+
+
+def clip_label(label: str, max_chars: int = SECTION_MAX_CHARS) -> str:
+    """Clip a heading path or title to its column width so long headings can't fail ingestion."""
+    cleaned = label.strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    return cleaned[: max_chars - 3].rstrip() + "..."
 
 
 @dataclass(frozen=True)
@@ -54,7 +63,7 @@ def chunk_fixed(
         ChunkDraft(
             chunking_mode=ChunkingMode.FIXED,
             chunk_index=idx,
-            section=default_section,
+            section=clip_label(default_section),
             content=piece,
         )
         for idx, piece in enumerate(pieces)
@@ -104,7 +113,7 @@ def chunk_by_section(
                 ChunkDraft(
                     chunking_mode=ChunkingMode.SECTION,
                     chunk_index=idx,
-                    section=section_title,
+                    section=clip_label(section_title),
                     content=piece,
                 )
             )

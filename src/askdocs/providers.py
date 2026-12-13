@@ -7,7 +7,7 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
 from tenacity import Retrying, retry_if_exception_type, stop_after_attempt, wait_exponential
@@ -17,6 +17,8 @@ from askdocs.errors import ProviderError
 from askdocs.models import RawLLMAnswer
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+EMBED_BATCH_SIZE = 64
+_SHAPE_ERRORS = (KeyError, IndexError, TypeError, ValueError, AttributeError)
 _SOURCE_RE = re.compile(
     r'<source\s+id="(?P<id>\d+)"[^>]*>(?P<body>.*?)</source>',
     re.DOTALL,
@@ -210,6 +212,11 @@ class FakeLLMProvider:
         )
 
 
+def _batches(texts: Sequence[str]) -> list[list[str]]:
+    items = list(texts)
+    return [items[i : i + EMBED_BATCH_SIZE] for i in range(0, len(items), EMBED_BATCH_SIZE)]
+
+
 class _RetryableHTTP(Exception):
     pass
 
@@ -231,7 +238,10 @@ def _post_json(
             raise _RetryableHTTP(f"HTTP {resp.status_code}")
         if resp.status_code >= 400:
             raise ProviderError(f"provider request failed with status {resp.status_code}")
-        data = resp.json()
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise ProviderError("provider returned a non-JSON response") from exc
         if not isinstance(data, dict):
             raise ProviderError("provider returned unexpected non-object JSON")
         return data
@@ -272,22 +282,30 @@ class AzureOpenAIEmbedder:
             f"{self._endpoint}/openai/deployments/{self._deployment}/embeddings"
             f"?api-version={self._version}"
         )
-        data = _post_json(
-            url,
-            {"input": list(texts)},
-            headers={"api-key": self._key, "Content-Type": "application/json"},
-            timeout_s=self._timeout,
-            max_retries=self._retries,
-        )
-        raw_items = data.get("data")
-        if not isinstance(raw_items, list):
-            raise ProviderError("Azure embeddings response missing data list")
-        vectors: list[list[float]] = [
-            [float(v) for v in item["embedding"]]
-            for item in sorted(raw_items, key=lambda x: int(x["index"]))
-        ]
-        usage = data.get("usage")
-        tokens = int(usage.get("total_tokens", 0)) if isinstance(usage, dict) else 0
+        vectors: list[list[float]] = []
+        tokens = 0
+        for batch in _batches(texts):
+            data = _post_json(
+                url,
+                {"input": batch},
+                headers={"api-key": self._key, "Content-Type": "application/json"},
+                timeout_s=self._timeout,
+                max_retries=self._retries,
+            )
+            payload: Any = data
+            try:
+                raw_items = payload["data"]
+                batch_vectors = [
+                    [float(v) for v in item["embedding"]]
+                    for item in sorted(raw_items, key=lambda x: int(x["index"]))
+                ]
+                usage = payload.get("usage")
+                tokens += int(usage.get("total_tokens", 0)) if isinstance(usage, dict) else 0
+            except _SHAPE_ERRORS as exc:
+                raise ProviderError("Azure embeddings response was malformed") from exc
+            if len(batch_vectors) != len(batch):
+                raise ProviderError("Azure embeddings response had the wrong number of vectors")
+            vectors.extend(batch_vectors)
         return EmbedResult(vectors=vectors, tokens_used=tokens)
 
 
@@ -327,13 +345,16 @@ class AzureOpenAILLM:
             timeout_s=self._timeout,
             max_retries=self._retries,
         )
-        choices = data.get("choices")
-        if not isinstance(choices, list) or not choices:
-            raise ProviderError("Azure chat response missing choices")
-        content = choices[0]["message"]["content"]
-        usage = data.get("usage")
-        tokens_in = int(usage.get("prompt_tokens", 0)) if isinstance(usage, dict) else 0
-        tokens_out = int(usage.get("completion_tokens", 0)) if isinstance(usage, dict) else 0
+        payload: Any = data
+        try:
+            content = payload["choices"][0]["message"]["content"]
+            usage = payload.get("usage")
+            tokens_in = int(usage.get("prompt_tokens", 0)) if isinstance(usage, dict) else 0
+            tokens_out = int(usage.get("completion_tokens", 0)) if isinstance(usage, dict) else 0
+        except _SHAPE_ERRORS as exc:
+            raise ProviderError("Azure chat response was malformed") from exc
+        if not isinstance(content, str):
+            raise ProviderError("Azure chat response had no text content")
         return LLMResult(
             parsed=_parse_llm_json(str(content)), tokens_in=tokens_in, tokens_out=tokens_out
         )
@@ -351,17 +372,23 @@ class OllamaEmbedder:
         return "ollama"
 
     def embed(self, texts: Sequence[str]) -> EmbedResult:
-        data = _post_json(
-            f"{self._base}/api/embed",
-            {"model": self._model, "input": list(texts)},
-            headers={"Content-Type": "application/json"},
-            timeout_s=self._timeout,
-            max_retries=self._retries,
-        )
-        raw = data.get("embeddings")
-        if not isinstance(raw, list):
-            raise ProviderError("Ollama embed response missing embeddings")
-        vectors = [[float(v) for v in row] for row in raw]
+        vectors: list[list[float]] = []
+        for batch in _batches(texts):
+            data = _post_json(
+                f"{self._base}/api/embed",
+                {"model": self._model, "input": batch},
+                headers={"Content-Type": "application/json"},
+                timeout_s=self._timeout,
+                max_retries=self._retries,
+            )
+            payload: Any = data
+            try:
+                batch_vectors = [[float(v) for v in row] for row in payload["embeddings"]]
+            except _SHAPE_ERRORS as exc:
+                raise ProviderError("Ollama embed response was malformed") from exc
+            if len(batch_vectors) != len(batch):
+                raise ProviderError("Ollama embed response had the wrong number of vectors")
+            vectors.extend(batch_vectors)
         return EmbedResult(vectors=vectors, tokens_used=0)
 
 

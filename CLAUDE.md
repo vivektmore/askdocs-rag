@@ -12,7 +12,7 @@ Swanvik Property Management is a fictional residential property management compa
 - Migrate, create roles and seed corpus: `uv run askdocs bootstrap` (needs `DATABASE_URL_ADMIN`)
 - Ingest a local Markdown or PDF file: `uv run askdocs ingest path/to/policy.md`
 - Create an API key: `uv run askdocs create-key --name <name>`
-- Run full Ragas evals: `uv run askdocs eval --strategies fixed-vector,section-vector,section-hybrid`
+- Run evals: `uv run askdocs eval --strategies fixed-vector,section-vector,section-hybrid` (add `--ragas` with `--extra eval` and `PROVIDER=azure` or `ollama`)
 - Tests (needs Docker for Postgres tests): `uv run pytest` (coverage gate 80%)
 - Unit tests only: `uv run pytest tests/unit --no-cov`
 - End-to-end (needs compose stack up): `ASKDOCS_URL=http://localhost:8000 ASKDOCS_API_KEY=<key> uv run pytest -m e2e tests/e2e --no-cov`
@@ -34,7 +34,9 @@ Swanvik Property Management is a fictional residential property management compa
 - Pure logic (`chunking.py`, `scoring.py`) takes plain data and does zero I/O.
 - Prompts live in `src/askdocs/prompts/` and are reviewed like code; retrieved chunks are fenced as untrusted data.
 - Every non-refused answer must pass citation verification against retrieved chunk IDs; uncited answers convert to refusals.
-- Ingestion is idempotent by `(source_id, chunking_mode, content_sha256)` and replaces chunks atomically in one transaction.
+- Ingestion is idempotent by `source_id` + `content_sha256` and replaces both chunk sets atomically in one transaction.
+- `/ask` never holds a DB transaction across the LLM call: retrieval uses its own short session and the `query_log` row (ok, refused or error) is written afterwards.
+- Blocking work (DB, embeddings, PDF parsing) never runs on the event loop: use sync routes or `run_in_threadpool`.
 - Logs are structured JSON on stderr (`log_config=None` for uvicorn); never log secrets or full personal data.
 - Never call live LLMs in `pytest` CI tests; use `FakeLLMProvider` and `FakeEmbedder`.
 - TODOs only as `# TODO(#<issue>): ...`; no FIXME.

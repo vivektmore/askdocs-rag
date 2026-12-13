@@ -4,6 +4,8 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -11,6 +13,7 @@ from fastapi import FastAPI, File, Form, Header, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from askdocs.auth import RateLimiter, parse_bearer, verify_api_key
 from askdocs.config import Settings
@@ -33,12 +36,17 @@ from askdocs.ingest import (
 from askdocs.models import (
     AskRequest,
     AskResponse,
+    ChunkingMode,
     DocumentListResponse,
     IngestRequest,
     IngestResult,
+    QueryOutcome,
+    Strategy,
 )
 from askdocs.providers import Embedder, LLMProvider, build_providers
-from askdocs.rag import answer_question
+from askdocs.rag import answer_question, outcome_for, write_query_log
+from askdocs.retrieval import retriever_for
+from askdocs.scoring import RetrievedChunk
 from askdocs.tracing import Tracer
 
 logger = logging.getLogger("askdocs.api")
@@ -60,6 +68,53 @@ def _status_for(exc: AskDocsError) -> int:
     return 500
 
 
+def _client_key(request: Request, trusted_proxy_hops: int) -> str:
+    """Rate-limit key: the client IP as seen by the outermost trusted proxy.
+
+    Each trusted proxy appends the address it received the request from, so the entry
+    ``trusted_proxy_hops`` from the right is the real client; anything further left is
+    client-supplied and ignored.
+    """
+    peer = request.client.host if request.client else "unknown"
+    if trusted_proxy_hops <= 0:
+        return peer
+    hops = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    if len(hops) < trusted_proxy_hops:
+        return peer
+    return hops[-trusted_proxy_hops]
+
+
+class _SessionScopedRetriever:
+    """Runs one retrieval in its own short read-only session.
+
+    /ask must not hold a database transaction open while the LLM call runs, so
+    retrieval opens and closes its own session and the query_log row is written
+    afterwards in a separate transaction.
+    """
+
+    def __init__(self, engines: Engines, strategy: Strategy, rrf_k: int) -> None:
+        self._engines = engines
+        self._inner = retriever_for(strategy, rrf_k=rrf_k)
+
+    def retrieve(
+        self,
+        session: Session | None,
+        *,
+        question: str,
+        query_vector: list[float],
+        chunking_mode: ChunkingMode,
+        top_k: int,
+    ) -> list[RetrievedChunk]:
+        with Session(self._engines.read) as scoped:
+            return self._inner.retrieve(
+                scoped,
+                question=question,
+                query_vector=query_vector,
+                chunking_mode=chunking_mode,
+                top_k=top_k,
+            )
+
+
 def build_app(
     settings: Settings,
     engines: Engines,
@@ -76,13 +131,24 @@ def build_app(
     active_limiter = limiter or RateLimiter(settings.rate_limit_per_minute)
     active_tracer = tracer or Tracer(settings)
 
-    app = FastAPI(title="AskDocs RAG — Swanvik Property Management", version="0.1.0")
+    @asynccontextmanager
+    async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        active_tracer.shutdown()
+
+    app = FastAPI(
+        title="AskDocs RAG — Swanvik Property Management", version="0.1.0", lifespan=_lifespan
+    )
 
     @app.exception_handler(AskDocsError)
     async def _domain_error_handler(_: Request, exc: AskDocsError) -> JSONResponse:
         status = _status_for(exc)
         headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
-        return JSONResponse({"error": str(exc)}, status_code=status, headers=headers)
+        body: dict[str, str] = {"error": str(exc)}
+        if isinstance(exc, ProviderError) and exc.request_id:
+            body["request_id"] = exc.request_id
+            headers = {"X-Request-ID": exc.request_id}
+        return JSONResponse(body, status_code=status, headers=headers)
 
     @app.exception_handler(Exception)
     async def _unexpected_error_handler(_: Request, exc: Exception) -> JSONResponse:
@@ -119,7 +185,7 @@ def build_app(
 
     @app.post("/ask", response_model=AskResponse)
     def ask(body: AskRequest, request: Request, response: Response) -> AskResponse | JSONResponse:
-        client_ip = request.client.host if request.client else "unknown"
+        client_ip = _client_key(request, settings.trusted_proxy_hops)
         now_mono = time.monotonic()
         if not active_limiter.allow(client_ip, now_mono):
             retry_after = str(active_limiter.retry_after(client_ip, now_mono))
@@ -128,19 +194,54 @@ def build_app(
                 status_code=429,
                 headers={"Retry-After": retry_after},
             )
-        with Session(engines.read) as session, session.begin():
+        now = datetime.now(UTC)
+        try:
             result = answer_question(
-                session,
+                None,
                 question=body.question,
                 strategy=body.strategy,
                 settings=settings,
                 embedder=active_embedder,
                 llm=active_llm,
                 tracer=active_tracer,
-                now=datetime.now(UTC),
+                now=now,
+                retriever=_SessionScopedRetriever(engines, body.strategy, settings.rrf_k),
+                record_log=False,
             )
+        except ProviderError as exc:
+            if exc.request_id is None:
+                exc.request_id = uuid.uuid4().hex
+            _log_query(body, exc.request_id, now, QueryOutcome.ERROR, None)
+            raise
+        _log_query(body, result.request_id, now, outcome_for(result), result)
         response.headers["X-Request-ID"] = result.request_id
         return result
+
+    def _log_query(
+        body: AskRequest,
+        request_id: str,
+        now: datetime,
+        outcome: QueryOutcome,
+        result: AskResponse | None,
+    ) -> None:
+        # A failed audit write must not lose an answer the caller already paid for.
+        try:
+            with Session(engines.read) as session, session.begin():
+                write_query_log(
+                    session,
+                    request_id=request_id,
+                    question=body.question,
+                    strategy=body.strategy,
+                    provider=active_llm.name,
+                    now=now,
+                    outcome=outcome,
+                    response=result,
+                )
+        except Exception as exc:
+            logger.warning(
+                "query_log write failed",
+                extra={"fields": {"request_id": request_id, "error": type(exc).__name__}},
+            )
 
     @app.get("/documents", response_model=DocumentListResponse)
     def get_documents() -> DocumentListResponse:
@@ -171,14 +272,23 @@ def build_app(
         file: UploadFile = File(...),  # noqa: B008
         authorization: str | None = Header(default=None),
     ) -> IngestResult:
-        _require_key(authorization)
         if not _SLUG_RE.match(source_id):
             raise ValidationError("source_id must match ^[a-z0-9][a-z0-9_-]*$")
-        raw = await file.read()
+        # Read one byte past the limit so an oversized upload is rejected without
+        # buffering the whole body.
+        raw = await file.read(settings.max_upload_bytes + 1)
         if len(raw) > settings.max_upload_bytes:
             raise ValidationError(f"file exceeds {settings.max_upload_bytes} byte limit")
         filename = (file.filename or "").lower()
-        if filename.endswith(".pdf") or file.content_type == "application/pdf":
+        is_pdf = filename.endswith(".pdf") or file.content_type == "application/pdf"
+        # Auth, PDF parsing, embedding and DB writes are blocking: keep them off the event loop.
+        return await run_in_threadpool(_ingest_upload, source_id, title, raw, is_pdf, authorization)
+
+    def _ingest_upload(
+        source_id: str, title: str | None, raw: bytes, is_pdf: bool, authorization: str | None
+    ) -> IngestResult:
+        _require_key(authorization)
+        if is_pdf:
             text_content = extract_pdf_text(raw)
             content_type = "application/pdf"
         else:

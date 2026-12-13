@@ -36,7 +36,9 @@ def test_eval_dataset_structure_and_formatting(tmp_path: Path, now_utc: datetime
     summary = StrategySummary(
         strategy="section-hybrid",
         provider="fake",
-        source_recall_at_k=0.933,
+        retrieval_recall_at_k=0.933,
+        citation_recall=0.9,
+        false_refusal_rate=0.033,
         refusal_accuracy=1.0,
         citation_validity=1.0,
         faithfulness=0.95,
@@ -96,6 +98,23 @@ def test_tracer_noop_and_langfuse_enabled(settings: Settings) -> None:
             cost_usd=0.0,
         )
     mock_client.trace.assert_called_once()
+    # Exports are batched in the SDK's background thread: no blocking flush per request.
+    mock_client.flush.assert_not_called()
+    tracer.shutdown()
+    mock_client.shutdown.assert_called_once()
+    noop.shutdown()
+
+
+def test_tracer_shutdown_swallows_export_errors() -> None:
+    cfg = make_test_settings(
+        langfuse_public_key="pk-test",
+        langfuse_secret_key=SecretStr("sk-test"),
+    )
+    mock_client = MagicMock()
+    mock_client.shutdown.side_effect = RuntimeError("langfuse down")
+    with patch("langfuse.Langfuse", return_value=mock_client):
+        tracer = Tracer(cfg)
+    tracer.shutdown()
 
 
 def test_json_formatter_and_cli_bootstrap_dispatch(caplog: pytest.LogCaptureFixture) -> None:
@@ -115,3 +134,18 @@ def test_json_formatter_and_cli_bootstrap_dispatch(caplog: pytest.LogCaptureFixt
     ):
         main(["bootstrap"])
     mock_boot.assert_called_once()
+
+
+def test_app_shutdown_flushes_tracer() -> None:
+    from fastapi.testclient import TestClient
+
+    from askdocs.api import build_app
+    from askdocs.db import Engines
+
+    tracer = MagicMock()
+    app = build_app(
+        make_test_settings(), Engines(read=MagicMock(), write=MagicMock()), tracer=tracer
+    )
+    with TestClient(app):
+        tracer.shutdown.assert_not_called()
+    tracer.shutdown.assert_called_once()

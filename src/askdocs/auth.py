@@ -3,6 +3,7 @@
 import hashlib
 import math
 import secrets
+import threading
 from datetime import datetime
 
 from sqlalchemy import select
@@ -65,20 +66,24 @@ class RateLimiter:
     def __init__(self, limit_per_minute: int) -> None:
         self._limit = limit_per_minute
         self._windows: dict[str, tuple[float, int]] = {}
+        # Sync routes run on the threadpool, so concurrent requests share this state.
+        self._lock = threading.Lock()
 
     def allow(self, key: str, now: float) -> bool:
-        self._prune_expired(now)
-        start, count = self._windows.get(key, (now, 0))
-        if now - start >= WINDOW_SECONDS:
-            start, count = now, 0
-        if count >= self._limit:
-            self._windows[key] = (start, count)
-            return False
-        self._windows[key] = (start, count + 1)
-        return True
+        with self._lock:
+            self._prune_expired(now)
+            start, count = self._windows.get(key, (now, 0))
+            if now - start >= WINDOW_SECONDS:
+                start, count = now, 0
+            if count >= self._limit:
+                self._windows[key] = (start, count)
+                return False
+            self._windows[key] = (start, count + 1)
+            return True
 
     def retry_after(self, key: str, now: float) -> int:
-        start, _ = self._windows.get(key, (now, 0))
+        with self._lock:
+            start, _ = self._windows.get(key, (now, 0))
         return max(1, math.ceil(start + WINDOW_SECONDS - now))
 
     def _prune_expired(self, now: float) -> None:

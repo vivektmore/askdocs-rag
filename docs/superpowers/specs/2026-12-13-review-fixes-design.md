@@ -1,0 +1,63 @@
+# AskDocs RAG: review fixes (short design)
+
+- Date: 2026-12-13
+- Status: Approved (owner chose "fix all 11 + review")
+
+## Why
+
+A review of the first build found features the README promises that do not work, and evaluation
+numbers that are measured differently from how they are labelled. This repo is a public portfolio
+piece, so what it claims must be true and runnable from a fresh clone.
+
+## Goals
+
+1. **Langfuse tracing works.** Pin the Python SDK to the v2 line (`langfuse>=2.57,<3`) that the
+   code and the compose Langfuse 2.x server both speak. Stop flushing on every request (it blocked
+   the request); flush on shutdown. In compose, point the app at `http://langfuse:3000` and give
+   Langfuse its own database instead of the app's `public` schema.
+2. **Ollama profile works.** Pass `PROVIDER` / `EMBEDDING_DIMENSIONS` from the shell into the
+   containers; add a one-shot `ollama-pull` service (profile `ollama`) that pulls both models and
+   that `migrate` waits for when the profile is active (`required: false`).
+3. **Uploads don't block the server.** `POST /documents/upload` reads at most `MAX_UPLOAD_BYTES + 1`
+   bytes and runs auth, parsing and ingestion in the threadpool.
+4. **Long headings and titles can't 500 ingestion.** Section paths and titles are truncated to the
+   255-char column width.
+5. **Rate limiting works behind Azure ingress.** uvicorn honours `X-Forwarded-For` only from
+   `FORWARDED_ALLOW_IPS` (default `127.0.0.1`; Terraform sets `*` because the container is only
+   reachable through ingress). The limiter gets a lock.
+6. **Bad provider responses map to 503**, not 500 (malformed JSON bodies, missing keys). Embedding
+   calls are batched (64 texts per request) so large uploads stay within provider limits.
+7. **Eval measures what it says.** `answer_question` exposes the retrieved chunks internally; the
+   harness reports `retrieval_recall_at_k` (expected source in retrieved top-k) separately from
+   `citation_recall` (expected source cited in a non-refused answer). Ragas gets the full retrieved
+   chunk texts and scores only non-refused answerable questions.
+8. **Ragas judge uses the configured provider.** Use Ragas' collection metrics
+   (`Faithfulness`, `AnswerRelevancy`, `ContextRecall`) with `llm_factory`/`embedding_factory` on an
+   `openai` client pointed at Azure OpenAI or Ollama's OpenAI-compatible `/v1` endpoint. `fake`
+   refuses `--ragas` with a clear message.
+9. **Failed queries are logged.** A provider failure writes a `query_log` row with `outcome=error`
+   in its own transaction, and the 503 body carries the `request_id`. The LLM call no longer runs
+   inside the retrieval transaction.
+10. **Eval runs through real Postgres in CI.** A Testcontainers test seeds the corpus and runs the
+    40 questions through `VectorRetriever`/`HybridRRFRetriever`, asserting citation validity,
+    refusal accuracy and that hybrid beats fixed-vector on retrieval recall.
+11. **README and ADRs match the code** (fixed-window limiter, hash per document, numbers re-measured
+    through Postgres, tracing/Ollama instructions). Dependabot ignores Python minor/major bumps of
+    the base image.
+
+## Non-goals
+
+- Tuning refusal thresholds for Azure/Ollama (needs live models; documented as a follow-up).
+- Any deployment or new cloud resources.
+
+## Approaches considered
+
+| | Approach | Verdict |
+|---|---|---|
+| A | Fix all 11, add Postgres eval test, re-measure README numbers | **Chosen** by owner |
+| B | Fix the 6 runtime bugs only | Rejected: leaves misleading eval numbers on a portfolio repo |
+| Tracing alt | Move to Langfuse SDK v3+ and self-hosted Langfuse v3 (ClickHouse, Redis, MinIO) | Rejected: four extra services for an optional local profile |
+
+## Left to the builder
+
+Exact batch size, helper names, test shapes; ADR wording.

@@ -23,3 +23,5 @@ class ConflictError(AskDocsError):
 
 class ProviderError(AskDocsError):
     """Upstream LLM or embedding provider failed after retries."""
+
+    request_id: str | None = None

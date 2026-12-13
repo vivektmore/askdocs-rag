@@ -60,3 +60,24 @@ def test_rate_limiter_window_and_retry_after() -> None:
     assert limiter.retry_after("unknown-ip", now=120.0) == 60
     # After 60 seconds the window resets
     assert limiter.allow("1.2.3.4", now=161.0) is True
+
+
+def test_rate_limiter_is_thread_safe() -> None:
+    import threading
+
+    limiter = RateLimiter(limit_per_minute=100)
+    allowed: list[bool] = []
+    lock = threading.Lock()
+
+    def hammer() -> None:
+        for _ in range(50):
+            ok = limiter.allow("same-client", 1.0)
+            with lock:
+                allowed.append(ok)
+
+    threads = [threading.Thread(target=hammer) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sum(allowed) == 100

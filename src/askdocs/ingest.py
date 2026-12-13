@@ -10,7 +10,7 @@ from pypdf import PdfReader
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from askdocs.chunking import chunk_by_section, chunk_fixed
+from askdocs.chunking import chunk_by_section, chunk_fixed, clip_label
 from askdocs.db import Chunk, Document
 from askdocs.errors import NotFoundError, ValidationError
 from askdocs.models import ChunkingMode, DocumentOut, IngestResult
@@ -61,6 +61,7 @@ def ingest_document(
     cleaned = content.strip()
     if not cleaned:
         raise ValidationError("document content cannot be empty")
+    title = clip_label(title) or source_id
     digest = sha256_text(cleaned)
     existing = session.scalars(
         select(Document).where(Document.source_id == source_id)

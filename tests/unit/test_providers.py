@@ -171,3 +171,73 @@ def test_ollama_providers_success_and_errors() -> None:
         pytest.raises(ProviderError, match="provider unavailable"),
     ):
         embedder.embed(["hello"])
+
+
+def _azure_cfg() -> Any:
+    return make_test_settings(
+        provider="azure",
+        azure_openai_endpoint="https://example.openai.azure.com/",
+        azure_openai_api_key=SecretStr("k"),
+        llm_max_retries=1,
+    )
+
+
+def test_azure_embed_batches_requests() -> None:
+    texts = [f"text {i}" for i in range(130)]
+
+    def fake_post(url: str, json: dict[str, Any], **_: Any) -> MagicMock:
+        batch = json["input"]
+        data = [{"index": i, "embedding": [float(texts.index(t))]} for i, t in enumerate(batch)]
+        return _mock_response(200, {"data": data, "usage": {"total_tokens": len(batch)}})
+
+    with patch("askdocs.providers.httpx.post", side_effect=fake_post) as post:
+        out = AzureOpenAIEmbedder(_azure_cfg()).embed(texts)
+    assert post.call_count == 3
+    assert [len(c.kwargs["json"]["input"]) for c in post.call_args_list] == [64, 64, 2]
+    assert [v[0] for v in out.vectors] == [float(i) for i in range(130)]
+    assert out.tokens_used == 130
+
+
+def test_ollama_embed_batches_requests() -> None:
+    texts = [f"t{i}" for i in range(65)]
+
+    def fake_post(url: str, json: dict[str, Any], **_: Any) -> MagicMock:
+        return _mock_response(200, {"embeddings": [[1.0] for _ in json["input"]]})
+
+    with patch("askdocs.providers.httpx.post", side_effect=fake_post) as post:
+        out = OllamaEmbedder(make_test_settings(provider="ollama")).embed(texts)
+    assert post.call_count == 2
+    assert len(out.vectors) == 65
+
+
+def test_malformed_provider_responses_raise_provider_error() -> None:
+    not_json = MagicMock(spec=httpx.Response)
+    not_json.status_code = 200
+    not_json.json.side_effect = ValueError("no json")
+    with (
+        patch("askdocs.providers.httpx.post", return_value=not_json),
+        pytest.raises(ProviderError),
+    ):
+        AzureOpenAILLM(_azure_cfg()).generate("s", "u")
+
+    with (
+        patch("askdocs.providers.httpx.post", return_value=_mock_response(200, {"choices": [{}]})),
+        pytest.raises(ProviderError),
+    ):
+        AzureOpenAILLM(_azure_cfg()).generate("s", "u")
+
+    bad_embed = {"data": [{"index": 0}]}
+    with (
+        patch("askdocs.providers.httpx.post", return_value=_mock_response(200, bad_embed)),
+        pytest.raises(ProviderError),
+    ):
+        AzureOpenAIEmbedder(_azure_cfg()).embed(["a"])
+
+    with (
+        patch(
+            "askdocs.providers.httpx.post",
+            return_value=_mock_response(200, {"embeddings": [1]}),
+        ),
+        pytest.raises(ProviderError),
+    ):
+        OllamaEmbedder(make_test_settings(provider="ollama")).embed(["a"])

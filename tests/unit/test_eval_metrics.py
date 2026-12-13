@@ -1,0 +1,141 @@
+"""Unit tests for eval metric definitions and the Ragas judge wiring."""
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock, patch
+
+import pytest
+from pydantic import SecretStr
+
+from askdocs.eval_runner import EvalItem, RagasRow, evaluate_strategy, make_ragas_scorer
+from askdocs.models import ChunkingMode, RawLLMAnswer, Strategy
+from askdocs.providers import EmbedResult, LLMResult
+from askdocs.scoring import RetrievedChunk
+from askdocs.tracing import Tracer
+from tests.conftest import make_test_settings
+
+_FULL_TEXT = "Quiet hours run from 10 PM to 7 AM every day. " * 20
+
+
+class _StubEmbedder:
+    name = "fake"
+    dimensions = 64
+
+    def embed(self, texts: list[str]) -> EmbedResult:
+        return EmbedResult(vectors=[[1.0] + [0.0] * 63 for _ in texts], tokens_used=0)
+
+
+class _ScriptedLLM:
+    """Answers questions starting with 'answer' (citing chunk 1); refuses everything else."""
+
+    name = "fake"
+
+    def generate(self, system_prompt: str, user_prompt: str) -> LLMResult:
+        question = user_prompt.lower().split("question:", 1)[-1]
+        if "answer" in question:
+            parsed = RawLLMAnswer(answer="Quiet hours are 10 PM to 7 AM.", cited_chunk_ids=[1])
+        else:
+            parsed = RawLLMAnswer(answer="", refused=True)
+        return LLMResult(parsed=parsed, tokens_in=0, tokens_out=0)
+
+
+class _StaticRetriever:
+    def retrieve(
+        self,
+        session: object,
+        *,
+        question: str,
+        query_vector: list[float],
+        chunking_mode: ChunkingMode,
+        top_k: int,
+    ) -> list[RetrievedChunk]:
+        return [
+            RetrievedChunk(
+                chunk_id=1,
+                source_id="house-rules",
+                title="House Rules",
+                section="Quiet Hours",
+                content=_FULL_TEXT,
+                vector_score=0.9,
+                combined_score=0.9,
+            )
+        ]
+
+
+def test_metrics_separate_retrieval_from_citation_and_ragas_skips_refusals() -> None:
+    settings = make_test_settings(embedding_dimensions=64)
+    dataset = [
+        EvalItem("a1", "answer: quiet hours?", ("house-rules",), "10 PM to 7 AM", False),
+        EvalItem("a2", "refuse me: quiet hours?", ("house-rules",), "10 PM to 7 AM", False),
+        EvalItem("u1", "mortgage pre-approval?", (), "", True),
+    ]
+    seen: list[RagasRow] = []
+
+    def scorer(rows: list[RagasRow]) -> tuple[float, float, float]:
+        seen.extend(rows)
+        return 0.9, 0.8, 0.7
+
+    summary = evaluate_strategy(
+        None,
+        dataset,
+        strategy=Strategy.SECTION_HYBRID,
+        settings=settings,
+        embedder=_StubEmbedder(),
+        llm=_ScriptedLLM(),
+        tracer=Tracer(settings),
+        retriever=_StaticRetriever(),
+        ragas_scorer=scorer,
+    )
+
+    assert summary.retrieval_recall_at_k == 1.0  # both answerable questions retrieved the source
+    assert summary.citation_recall == 0.5  # only one was answered with a citation
+    assert summary.false_refusal_rate == 0.5
+    assert summary.refusal_accuracy == 1.0
+    ragas = (summary.faithfulness, summary.answer_relevancy, summary.context_recall)
+    assert ragas == (0.9, 0.8, 0.7)
+    assert [r.user_input for r in seen] == ["answer: quiet hours?"]
+    assert seen[0].retrieved_contexts == [_FULL_TEXT]  # full chunk text, not a 240-char excerpt
+
+
+def test_ragas_scorer_refuses_fake_provider() -> None:
+    with pytest.raises(SystemExit, match="PROVIDER=azure or ollama"):
+        make_ragas_scorer(make_test_settings())
+
+
+def test_ragas_scorer_uses_configured_azure_deployment() -> None:
+    pytest.importorskip("ragas")
+    settings = make_test_settings(
+        provider="azure",
+        azure_openai_endpoint="https://example.openai.azure.com",
+        azure_openai_api_key=SecretStr("test-key-not-real"),
+    )
+    with (
+        patch("ragas.llms.llm_factory") as llm_factory,
+        patch("ragas.embeddings.base.embedding_factory") as embedding_factory,
+        patch("ragas.metrics.collections.Faithfulness") as faith,
+        patch("ragas.metrics.collections.AnswerRelevancy") as rel,
+        patch("ragas.metrics.collections.ContextRecall") as recall,
+    ):
+        for metric, value in ((faith, 1.0), (rel, 0.5), (recall, 0.0)):
+            metric.return_value.score.return_value = MagicMock(value=value)
+        scorer = make_ragas_scorer(settings)
+        scores = scorer([RagasRow("q", "a", ["ctx"], "ref")])
+    assert llm_factory.call_args.args[0] == settings.azure_openai_chat_deployment
+    assert embedding_factory.call_args.kwargs["model"] == settings.azure_openai_embed_deployment
+    assert type(llm_factory.call_args.kwargs["client"]).__name__ == "AzureOpenAI"
+    assert scores == (1.0, 0.5, 0.0)
+
+
+def test_ragas_scorer_points_ollama_at_openai_compatible_endpoint() -> None:
+    pytest.importorskip("ragas")
+    settings = make_test_settings(provider="ollama", embedding_dimensions=768)
+    with (
+        patch("ragas.llms.llm_factory") as llm_factory,
+        patch("ragas.embeddings.base.embedding_factory"),
+        patch("ragas.metrics.collections.Faithfulness"),
+        patch("ragas.metrics.collections.AnswerRelevancy"),
+        patch("ragas.metrics.collections.ContextRecall"),
+    ):
+        make_ragas_scorer(settings)
+    client = llm_factory.call_args.kwargs["client"]
+    assert str(client.base_url).rstrip("/") == f"{settings.ollama_base_url}/v1"

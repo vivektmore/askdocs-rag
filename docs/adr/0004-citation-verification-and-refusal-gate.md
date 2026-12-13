@@ -14,3 +14,6 @@ Enforce a two-stage guardrail in pure functions (`scoring.py`): (1) a pre-LLM re
 
 ## Consequences
 Out-of-scope queries return fast refusals at $0 generation cost, and every returned citation maps deterministically to a real retrieved chunk. Thresholds (`MIN_VECTOR_SIMILARITY`, `MIN_HYBRID_VECTOR_FLOOR`) are configurable per corpus.
+
+## Update 2026-12-13
+The eval harness now reports retrieval recall (expected document in the top-k chunks) separately from citation recall (answered with a citation to an expected document) and the false-refusal rate, so the cost of the gate is visible. Measured through Postgres with the `fake` provider, `section-hybrid` retrieves an expected document for every answerable question but still refuses 13% of them. The hybrid gate is also weak in the other direction, because the OR-joined full-text query matches almost any question. Both thresholds need tuning against a real embedding model before production use.

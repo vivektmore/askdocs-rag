@@ -2,7 +2,8 @@
 
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -12,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from askdocs.config import Settings
 from askdocs.db import QueryLog
-from askdocs.models import AskResponse, Citation, QueryOutcome, Strategy
+from askdocs.errors import ProviderError
+from askdocs.models import AskResponse, ChunkingMode, Citation, QueryOutcome, Strategy
 from askdocs.providers import Embedder, LLMProvider
 from askdocs.retrieval import Retriever, retriever_for
 from askdocs.scoring import (
@@ -43,6 +45,157 @@ def build_user_prompt(question: str, chunks: Sequence[RetrievedChunk]) -> str:
     return f"Sources:\n{joined}\n\nQuestion: {question.strip()}"
 
 
+RetrieveFn = Callable[[str, list[float], ChunkingMode, int], list[RetrievedChunk]]
+
+
+@dataclass(frozen=True)
+class RagResult:
+    """One answered query plus the chunks retrieved for it (used by the eval harness)."""
+
+    response: AskResponse
+    retrieved: list[RetrievedChunk]
+
+
+def make_retrieve(
+    session: Session | None, strategy: Strategy, settings: Settings, retriever: Retriever | None
+) -> RetrieveFn:
+    """Bind a retriever (default: the strategy's Postgres retriever) to a session."""
+    if session is None and retriever is None:
+        raise ValueError("session is required when using the default database retriever")
+    active = retriever or retriever_for(strategy, rrf_k=settings.rrf_k)
+
+    def _retrieve(
+        question: str, query_vector: list[float], mode: ChunkingMode, top_k: int
+    ) -> list[RetrievedChunk]:
+        return active.retrieve(
+            session,  # type: ignore[arg-type]
+            question=question,
+            query_vector=query_vector,
+            chunking_mode=mode,
+            top_k=top_k,
+        )
+
+    return _retrieve
+
+
+def run_rag(
+    *,
+    question: str,
+    strategy: Strategy,
+    settings: Settings,
+    embedder: Embedder,
+    llm: LLMProvider,
+    tracer: Tracer,
+    retrieve: RetrieveFn,
+) -> RagResult:
+    """Answer one question without writing to the database.
+
+    Raises ProviderError (with ``request_id`` set) if the embedder or LLM fails.
+    """
+    request_id = uuid.uuid4().hex
+    started = time.perf_counter()
+    try:
+        embed_res = embedder.embed([question])
+        chunks = retrieve(
+            question, embed_res.vectors[0], strategy.chunking_mode, settings.retrieval_top_k
+        )
+        tokens_in = 0
+        tokens_out = 0
+        if not passes_relevance_gate(
+            chunks,
+            strategy,
+            min_vector_similarity=settings.min_vector_similarity,
+            min_hybrid_vector_floor=settings.min_hybrid_vector_floor,
+        ):
+            answer = REFUSAL_MESSAGE
+            refused = True
+            refusal_reason: str | None = "low_relevance"
+            citations: list[Citation] = []
+        else:
+            llm_res = llm.generate(load_system_prompt(), build_user_prompt(question, chunks))
+            tokens_in = llm_res.tokens_in
+            tokens_out = llm_res.tokens_out
+            answer, refused, refusal_reason, citations = verify_citations(llm_res.parsed, chunks)
+    except ProviderError as exc:
+        exc.request_id = request_id
+        raise
+
+    latency_ms = round((time.perf_counter() - started) * 1000.0, 1)
+    cost_usd = estimate_cost_usd(
+        provider=llm.name,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        embed_tokens=embed_res.tokens_used,
+        price_input_per_1m=settings.price_input_per_1m_usd,
+        price_output_per_1m=settings.price_output_per_1m_usd,
+        price_embed_per_1m=settings.price_embed_per_1m_usd,
+    )
+    tracer.record_query(
+        request_id=request_id,
+        strategy=strategy.value,
+        provider=llm.name,
+        question_preview=mask_question_preview(question),
+        answer_preview=answer[:200],
+        refused=refused,
+        citation_count=len(citations),
+        latency_ms=latency_ms,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        cost_usd=cost_usd,
+    )
+    response = AskResponse(
+        request_id=request_id,
+        answer=answer,
+        refused=refused,
+        refusal_reason=refusal_reason,
+        strategy=strategy,
+        provider=llm.name,
+        citations=citations,
+        latency_ms=latency_ms,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        cost_usd=cost_usd,
+    )
+    return RagResult(response=response, retrieved=list(chunks))
+
+
+def write_query_log(
+    session: Session,
+    *,
+    request_id: str,
+    question: str,
+    strategy: Strategy,
+    provider: str,
+    now: datetime,
+    outcome: QueryOutcome,
+    response: AskResponse | None = None,
+) -> None:
+    """Append one masked row to query_log (error rows carry zero tokens and cost)."""
+    # inline() skips RETURNING id so the append-only read role needs only INSERT on query_log.
+    session.execute(
+        insert(QueryLog)
+        .inline()
+        .values(
+            at=now,
+            request_id=request_id,
+            strategy=strategy,
+            provider=provider,
+            question_preview=mask_question_preview(question),
+            refused=response.refused if response else False,
+            citation_count=len(response.citations) if response else 0,
+            latency_ms=response.latency_ms if response else 0.0,
+            tokens_in=response.tokens_in if response else 0,
+            tokens_out=response.tokens_out if response else 0,
+            cost_usd=response.cost_usd if response else 0.0,
+            outcome=outcome,
+        )
+    )
+
+
+def outcome_for(response: AskResponse) -> QueryOutcome:
+    return QueryOutcome.REFUSED if response.refused else QueryOutcome.OK
+
+
 def answer_question(
     session: Session | None,
     *,
@@ -56,99 +209,31 @@ def answer_question(
     retriever: Retriever | None = None,
     record_log: bool = True,
 ) -> AskResponse:
-    """Execute one grounded RAG query and write an append-only query_log row."""
-    request_id = uuid.uuid4().hex
-    started = time.perf_counter()
+    """Execute one grounded RAG query and, if asked, append an ok/refused query_log row.
 
-    embed_res = embedder.embed([question])
-    query_vec = embed_res.vectors[0]
-    active_retriever = retriever or retriever_for(strategy, rrf_k=settings.rrf_k)
-    if session is None and retriever is None:
-        raise ValueError("session is required when using the default database retriever")
-
-    chunks = active_retriever.retrieve(
-        session,  # type: ignore[arg-type]
+    Provider failures propagate as ProviderError with ``request_id`` set. Error rows are the
+    caller's job (see the /ask route): a row written here would roll back with the caller's
+    transaction when the exception unwinds it.
+    """
+    retrieve = make_retrieve(session, strategy, settings, retriever)
+    result = run_rag(
         question=question,
-        query_vector=query_vec,
-        chunking_mode=strategy.chunking_mode,
-        top_k=settings.retrieval_top_k,
-    )
-
-    tokens_in = 0
-    tokens_out = 0
-    if not passes_relevance_gate(
-        chunks,
-        strategy,
-        min_vector_similarity=settings.min_vector_similarity,
-        min_hybrid_vector_floor=settings.min_hybrid_vector_floor,
-    ):
-        answer = REFUSAL_MESSAGE
-        refused = True
-        refusal_reason: str | None = "low_relevance"
-        citations: list[Citation] = []
-    else:
-        llm_res = llm.generate(load_system_prompt(), build_user_prompt(question, chunks))
-        tokens_in = llm_res.tokens_in
-        tokens_out = llm_res.tokens_out
-        answer, refused, refusal_reason, citations = verify_citations(llm_res.parsed, chunks)
-
-    latency_ms = round((time.perf_counter() - started) * 1000.0, 1)
-    cost_usd = estimate_cost_usd(
-        provider=llm.name,
-        tokens_in=tokens_in,
-        tokens_out=tokens_out,
-        embed_tokens=embed_res.tokens_used,
-        price_input_per_1m=settings.price_input_per_1m_usd,
-        price_output_per_1m=settings.price_output_per_1m_usd,
-        price_embed_per_1m=settings.price_embed_per_1m_usd,
-    )
-    q_preview = mask_question_preview(question)
-
-    if record_log and session is not None:
-        # inline() skips RETURNING id so the append-only read role needs only INSERT on query_log.
-        session.execute(
-            insert(QueryLog)
-            .inline()
-            .values(
-                at=now,
-                request_id=request_id,
-                strategy=strategy,
-                provider=llm.name,
-                question_preview=q_preview,
-                refused=refused,
-                citation_count=len(citations),
-                latency_ms=latency_ms,
-                tokens_in=tokens_in,
-                tokens_out=tokens_out,
-                cost_usd=cost_usd,
-                outcome=QueryOutcome.REFUSED if refused else QueryOutcome.OK,
-            )
-        )
-
-    tracer.record_query(
-        request_id=request_id,
-        strategy=strategy.value,
-        provider=llm.name,
-        question_preview=q_preview,
-        answer_preview=answer[:200],
-        refused=refused,
-        citation_count=len(citations),
-        latency_ms=latency_ms,
-        tokens_in=tokens_in,
-        tokens_out=tokens_out,
-        cost_usd=cost_usd,
-    )
-
-    return AskResponse(
-        request_id=request_id,
-        answer=answer,
-        refused=refused,
-        refusal_reason=refusal_reason,
         strategy=strategy,
-        provider=llm.name,
-        citations=citations,
-        latency_ms=latency_ms,
-        tokens_in=tokens_in,
-        tokens_out=tokens_out,
-        cost_usd=cost_usd,
+        settings=settings,
+        embedder=embedder,
+        llm=llm,
+        tracer=tracer,
+        retrieve=retrieve,
     )
+    if record_log and session is not None:
+        write_query_log(
+            session,
+            request_id=result.response.request_id,
+            question=question,
+            strategy=strategy,
+            provider=llm.name,
+            now=now,
+            outcome=outcome_for(result.response),
+            response=result.response,
+        )
+    return result.response

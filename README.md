@@ -46,11 +46,11 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) to ask questions, switch ret
 
 ### Optional profiles
 
-- **Local Ollama models (no API keys):**
+- **Local Ollama models (no API keys):** the first run pulls `llama3.2:3b` and `nomic-embed-text` (a few GB) before the app starts; later runs reuse the cached volume. Use a fresh database volume (`docker compose down -v`) when switching from 1536-dim to 768-dim embeddings.
   ```bash
   PROVIDER=ollama EMBEDDING_DIMENSIONS=768 docker compose --profile ollama up --build
   ```
-- **Local Langfuse tracing UI (`http://127.0.0.1:3000`):**
+- **Local Langfuse tracing UI (`http://127.0.0.1:3000`):** Langfuse gets its own `langfuse` database on the same Postgres. Sign up locally, create a project, put its keys in `.env` as `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`, then `docker compose up -d app` to restart the app with tracing on.
   ```bash
   docker compose --profile tracing up --build
   ```
@@ -67,28 +67,32 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) to ask questions, switch ret
 | Question outside the corpus | Retrieval score below `MIN_VECTOR_SIMILARITY` / `MIN_HYBRID_VECTOR_FLOOR` | Skips LLM call, returns `refused: true`, `citations: []`, `cost_usd: 0.0` |
 | Model hallucinates or omits citations | Post-generation `verify_citations()` against retrieved chunk IDs | Strips invalid IDs; converts uncited answers to `refused: true` (`ungrounded_answer`) |
 | Prompt injection inside a document | Chunks wrapped in `<source>` data delimiters with untrusted-data system rule | Instructions inside policy text are treated as data, not commands |
-| Re-ingesting an updated policy doc | `SHA-256` content hash comparison per `(source_id, chunking_mode)` | Unchanged files are skipped; changed files replace chunks atomically in one transaction |
+| Re-ingesting an updated policy doc | `SHA-256` hash of the document's text, stored per `source_id` | Unchanged files are skipped; changed files replace both chunk sets (fixed and section) atomically in one transaction |
+| Over-long headings or titles | Section paths and titles clipped to the 255-character column width | Ingested normally instead of failing with a database error |
 | Scanned / image-only or oversized PDF | `pypdf` empty text check and `MAX_UPLOAD_BYTES` limit | Rejected cleanly with `422 Unprocessable Entity` and descriptive error |
 | Embedding dimension mismatch across providers | `askdocs bootstrap` inspects `pg_attribute` vector dimension | Fails fast with exact current vs. configured dimensions and recovery steps |
-| Upstream LLM / embedding 429 or timeout | `tenacity` bounded retry with exponential backoff | Retries transient errors within budget; maps persistent failures to `503` with `request_id` |
-| Public `/ask` abuse | In-memory sliding-window per-IP rate limiter (`RATE_LIMIT_PER_MINUTE`) | Returns `429 Too Many Requests` without hitting upstream providers |
+| Upstream LLM / embedding 429 or timeout | `tenacity` bounded retry with exponential backoff; embeddings sent in batches of 64 | Retries transient errors within budget; persistent failures and malformed provider responses return `503` with `request_id` and an `outcome=error` row in `query_log` |
+| Public `/ask` abuse | In-memory fixed-window (60 s) rate limiter per client IP (`RATE_LIMIT_PER_MINUTE`); behind a proxy the IP comes from `X-Forwarded-For` (`TRUSTED_PROXY_HOPS`, 1 on Azure) | Returns `429 Too Many Requests` without hitting upstream providers |
+| Slow LLM call during `/ask` | Retrieval uses its own short read session; the audit row is written after the answer | No database transaction is held open while the model generates |
 
 ## Numbers
 
-Measured on `2026-12-12` in CI/local verification (deterministic `fake` provider over all 40 questions in `evals/dataset.json` — 30 answerable, 10 unanswerable):
+Measured on `2026-12-13` through real Postgres (pgvector + `tsvector`, Testcontainers) with the deterministic `fake` provider over all 40 questions in `evals/dataset.json` (30 answerable, 10 unanswerable) and the `.env.example` thresholds:
 
-- **Automated test suite:** 36 unit & contract tests passing offline (+ 2 Testcontainers Postgres integration tests and 1 compose e2e smoke test = 39 total)
-- **Branch coverage (`src/askdocs`):** 92.5% (enforced floor: 80%)
+- **Automated test suite:** 55 unit, contract and Testcontainers Postgres tests passing offline, plus 1 compose e2e smoke test in CI
+- **Branch coverage (`src/askdocs`):** 93.5% (enforced floor: 80%)
 
 ### Retrieval & refusal evaluation (`evals/dataset.json`, 40 questions, `PROVIDER=fake`)
 
-| Strategy | Source Recall@5 | Refusal Accuracy | Valid Citation Rate | Median Latency (ms) | Avg Cost / Query (USD) |
-|---|---|---|---|---|---|
-| `fixed-vector` | 50.0% | 100.0% | 100.0% | 4.7 | `$0.0000` |
-| `section-vector` | 53.3% | 90.0% | 100.0% | 8.6 | `$0.0000` |
-| `section-hybrid` | 70.0% | 90.0% | 100.0% | 12.8 | `$0.0000` |
+| Strategy | Retrieval Recall@5 | Citation Recall | False Refusals | Refusal Accuracy | Valid Citation Rate | Median Latency (ms) |
+|---|---|---|---|---|---|---|
+| `fixed-vector` | 96.7% | 50.0% | 50.0% | 100.0% | 100.0% | 2.1 |
+| `section-vector` | 96.7% | 53.3% | 46.7% | 90.0% | 100.0% | 1.7 |
+| `section-hybrid` | 100.0% | 86.7% | 13.3% | 90.0% | 100.0% | 6.5 |
 
-To compute full LLM-judge Ragas metrics (**Context Recall**, **Faithfulness**, **Answer Relevancy**) against Azure OpenAI or Ollama and write `evals/latest_results.json`:
+How to read it: **Retrieval Recall@5** counts answerable questions where an expected document is among the 5 retrieved chunks (the corpus has only 8 documents, so this is easy). **Citation Recall** counts answerable questions that were answered with a citation to an expected document, and **False Refusals** counts answerable questions the pipeline refused (relevance gate, model refusal or missing citation). The `fake` embedder is a hashing bag-of-words, so these numbers show the pipeline's behaviour, not real model quality; cost is $0 because nothing calls a paid model.
+
+To compute LLM-judge Ragas metrics (**Faithfulness**, **Answer Relevancy**, **Context Recall**) and write `evals/latest_results.json`, set `PROVIDER=azure` or `PROVIDER=ollama`; the judge uses that same provider's chat and embedding models. Ragas scores only the answered questions, with the full retrieved chunk texts as context.
 
 ```bash
 uv sync --extra eval
@@ -119,7 +123,7 @@ askdocs-rag/
 ├── src/askdocs/               # Flat application package (config, chunking, scoring, rag, api, cli)
 ├── tests/
 │   ├── unit/                  # Pure logic, providers, auth, pipeline, CLI tests
-│   ├── integration/           # API contract, 40-question eval, Testcontainers Postgres grants
+│   ├── integration/           # API contract, 40-question eval through Postgres, roles and grants
 │   └── e2e/                   # Live docker compose smoke tests
 ├── compose.yaml               # Postgres + migrate + app (+ optional ollama & tracing profiles)
 ├── Dockerfile                 # Multi-stage non-root Python 3.12 image
@@ -148,6 +152,7 @@ Push a version tag (`git tag v0.1.0 && git push --tags`) or trigger **Deploy** m
 
 ## Possible next steps
 
+- Tune `MIN_VECTOR_SIMILARITY` / `MIN_HYBRID_VECTOR_FLOOR` against Azure OpenAI or Ollama embeddings with the eval harness (the defaults are tuned for the `fake` provider), and tighten the hybrid gate so the full-text side can't carry weak matches
 - Cross-encoder reranker over top-20 hybrid candidates for higher precision on dense multi-clause policies
 - Multi-turn conversation memory with standalone follow-up query rewriting
 - OCR pipeline for scanned/image-only PDF leases and addenda

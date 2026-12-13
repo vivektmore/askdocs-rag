@@ -2,16 +2,18 @@
 
 import json
 import statistics
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy.orm import Session
 
 from askdocs.config import Settings
 from askdocs.models import Strategy
 from askdocs.providers import Embedder, LLMProvider
-from askdocs.rag import answer_question
+from askdocs.rag import make_retrieve, run_rag
 from askdocs.retrieval import Retriever
 from askdocs.tracing import Tracer
 
@@ -29,7 +31,9 @@ class EvalItem:
 class StrategySummary:
     strategy: str
     provider: str
-    source_recall_at_k: float
+    retrieval_recall_at_k: float
+    citation_recall: float
+    false_refusal_rate: float
     refusal_accuracy: float
     citation_validity: float
     faithfulness: float | None
@@ -38,6 +42,18 @@ class StrategySummary:
     median_latency_ms: float
     avg_cost_usd: float
     total_questions: int
+
+
+@dataclass(frozen=True)
+class RagasRow:
+    user_input: str
+    response: str
+    retrieved_contexts: list[str]
+    reference: str
+
+
+RagasScores = tuple[float, float, float]
+RagasScorer = Callable[[list[RagasRow]], RagasScores]
 
 
 def load_eval_dataset(path: Path) -> list[EvalItem]:
@@ -64,11 +80,20 @@ def evaluate_strategy(
     llm: LLMProvider,
     tracer: Tracer,
     retriever: Retriever | None = None,
-    run_ragas: bool = False,
+    ragas_scorer: RagasScorer | None = None,
 ) -> StrategySummary:
-    """Run all eval questions for one strategy and compute deterministic/Ragas metrics."""
-    now = datetime.now(UTC)
-    answerable_hits = 0
+    """Run all eval questions for one strategy and score deterministic and optional Ragas metrics.
+
+    - retrieval_recall_at_k: answerable questions where an expected source is in the top-k chunks.
+    - citation_recall: answerable questions answered with a citation to an expected source.
+    - false_refusal_rate: answerable questions the pipeline refused.
+    - Ragas judges only answered (non-refused) answerable questions, using the full retrieved
+      chunk texts as contexts.
+    """
+    retrieve = make_retrieve(session, strategy, settings, retriever)
+    retrieval_hits = 0
+    citation_hits = 0
+    false_refusals = 0
     answerable_total = 0
     refusal_correct = 0
     refusal_total = 0
@@ -76,21 +101,19 @@ def evaluate_strategy(
     non_refused_answers = 0
     latencies: list[float] = []
     costs: list[float] = []
-    ragas_rows: list[dict[str, object]] = []
+    ragas_rows: list[RagasRow] = []
 
     for item in dataset:
-        resp = answer_question(
-            session,
+        result = run_rag(
             question=item.question,
             strategy=strategy,
             settings=settings,
             embedder=embedder,
             llm=llm,
             tracer=tracer,
-            now=now,
-            retriever=retriever,
-            record_log=False,
+            retrieve=retrieve,
         )
+        resp = result.response
         latencies.append(resp.latency_ms)
         costs.append(resp.cost_usd)
 
@@ -98,36 +121,46 @@ def evaluate_strategy(
             refusal_total += 1
             if resp.refused:
                 refusal_correct += 1
-        else:
-            answerable_total += 1
-            cited_sources = {c.source_id for c in resp.citations}
-            if not resp.refused and cited_sources.intersection(item.expected_sources):
-                answerable_hits += 1
-            if not resp.refused:
-                non_refused_answers += 1
-                if resp.citations:
-                    valid_citation_answers += 1
-            ragas_rows.append(
-                {
-                    "user_input": item.question,
-                    "response": resp.answer,
-                    "retrieved_contexts": [c.excerpt for c in resp.citations] or [""],
-                    "reference": item.reference_answer,
-                }
+            continue
+
+        answerable_total += 1
+        expected = set(item.expected_sources)
+        if expected.intersection(c.source_id for c in result.retrieved):
+            retrieval_hits += 1
+        if resp.refused:
+            false_refusals += 1
+            continue
+        non_refused_answers += 1
+        if resp.citations:
+            valid_citation_answers += 1
+        if expected.intersection(c.source_id for c in resp.citations):
+            citation_hits += 1
+        ragas_rows.append(
+            RagasRow(
+                user_input=item.question,
+                response=resp.answer,
+                retrieved_contexts=[c.content for c in result.retrieved],
+                reference=item.reference_answer,
             )
+        )
 
     faithfulness: float | None = None
     answer_relevancy: float | None = None
     context_recall: float | None = None
-    if run_ragas and ragas_rows:
-        faithfulness, answer_relevancy, context_recall = _run_ragas_scores(ragas_rows)
+    if ragas_scorer is not None and ragas_rows:
+        faithfulness, answer_relevancy, context_recall = ragas_scorer(ragas_rows)
+
+    def _ratio(n: int, d: int) -> float:
+        return round(n / max(1, d), 3)
 
     return StrategySummary(
         strategy=strategy.value,
         provider=llm.name,
-        source_recall_at_k=round(answerable_hits / max(1, answerable_total), 3),
-        refusal_accuracy=round(refusal_correct / max(1, refusal_total), 3),
-        citation_validity=round(valid_citation_answers / max(1, non_refused_answers), 3),
+        retrieval_recall_at_k=_ratio(retrieval_hits, answerable_total),
+        citation_recall=_ratio(citation_hits, answerable_total),
+        false_refusal_rate=_ratio(false_refusals, answerable_total),
+        refusal_accuracy=_ratio(refusal_correct, refusal_total),
+        citation_validity=_ratio(valid_citation_answers, non_refused_answers),
         faithfulness=faithfulness,
         answer_relevancy=answer_relevancy,
         context_recall=context_recall,
@@ -137,28 +170,85 @@ def evaluate_strategy(
     )
 
 
-def _run_ragas_scores(rows: list[dict[str, object]]) -> tuple[float, float, float]:
-    """Optional Ragas scoring (requires `uv sync --extra eval` and live LLM credentials)."""
-    from datasets import Dataset
-    from ragas import evaluate
-    from ragas.metrics import answer_relevancy, context_recall, faithfulness
+def _mean(values: list[float]) -> float:
+    return round(sum(values) / max(1, len(values)), 3)
 
-    ds = Dataset.from_list(rows)
-    result = evaluate(ds, metrics=[faithfulness, answer_relevancy, context_recall])
-    df = result.to_pandas()
-    return (
-        round(float(df["faithfulness"].mean()), 3),
-        round(float(df["answer_relevancy"].mean()), 3),
-        round(float(df["context_recall"].mean()), 3),
-    )
+
+def make_ragas_scorer(settings: Settings) -> RagasScorer:
+    """Build a Ragas LLM-judge scorer on the configured provider (Azure OpenAI or Ollama).
+
+    Requires ``uv sync --extra eval``. The fake provider has no real model to judge with.
+    """
+    if settings.provider == "fake":
+        raise SystemExit("--ragas needs PROVIDER=azure or ollama (fake has no judge model)")
+    try:
+        from openai import AzureOpenAI, OpenAI
+        from ragas.embeddings.base import embedding_factory
+        from ragas.llms import llm_factory
+        from ragas.metrics.collections import AnswerRelevancy, ContextRecall, Faithfulness
+    except ImportError as exc:  # pragma: no cover - depends on the optional extra
+        raise SystemExit("--ragas needs the eval extra: uv sync --extra eval") from exc
+
+    client: Any
+    if settings.provider == "azure":
+        key = settings.azure_openai_api_key
+        client = AzureOpenAI(
+            azure_endpoint=settings.azure_openai_endpoint,
+            api_key=key.get_secret_value() if key else "",
+            api_version=settings.azure_openai_api_version,
+        )
+        chat_model = settings.azure_openai_chat_deployment
+        embed_model = settings.azure_openai_embed_deployment
+    else:
+        # Ollama serves an OpenAI-compatible API under /v1; the key is required but unused.
+        client = OpenAI(base_url=f"{settings.ollama_base_url.rstrip('/')}/v1", api_key="ollama")
+        chat_model = settings.ollama_chat_model
+        embed_model = settings.ollama_embed_model
+
+    judge: Any = llm_factory(chat_model, provider="openai", client=client)
+    embeddings: Any = embedding_factory(provider="openai", model=embed_model, client=client)
+    faith: Any = Faithfulness(llm=judge)
+    relevancy: Any = AnswerRelevancy(llm=judge, embeddings=embeddings)
+    recall: Any = ContextRecall(llm=judge)
+
+    def _score(rows: list[RagasRow]) -> RagasScores:
+        f_vals: list[float] = []
+        r_vals: list[float] = []
+        c_vals: list[float] = []
+        for row in rows:
+            f_vals.append(
+                float(
+                    faith.score(
+                        user_input=row.user_input,
+                        response=row.response,
+                        retrieved_contexts=row.retrieved_contexts,
+                    ).value
+                )
+            )
+            r_vals.append(
+                float(relevancy.score(user_input=row.user_input, response=row.response).value)
+            )
+            c_vals.append(
+                float(
+                    recall.score(
+                        user_input=row.user_input,
+                        retrieved_contexts=row.retrieved_contexts,
+                        reference=row.reference,
+                    ).value
+                )
+            )
+        return _mean(f_vals), _mean(r_vals), _mean(c_vals)
+
+    return _score
 
 
 def format_markdown_table(summaries: list[StrategySummary]) -> str:
     """Render evaluation summaries as a README-ready Markdown comparison table."""
     header = (
-        "| Strategy | Source Recall@k | Refusal Accuracy | Faithfulness | "
-        "Answer Relevancy | Context Recall | Median Latency | Avg Cost / Query |\n"
-        "|---|---|---|---|---|---|---|---|"
+        "| Strategy | Retrieval Recall@k | Citation Recall | False Refusals | "
+        "Refusal Accuracy | Faithfulness | Answer Relevancy | Context Recall | "
+        "Median Latency | Avg Cost / Query |\n"
+        "|---|---|---|---|---|---|---|---|---|---|"
     )
     lines = [header]
     for s in summaries:
@@ -166,8 +256,9 @@ def format_markdown_table(summaries: list[StrategySummary]) -> str:
         rel = f"{s.answer_relevancy:.3f}" if s.answer_relevancy is not None else "n/a"
         rec = f"{s.context_recall:.3f}" if s.context_recall is not None else "n/a"
         lines.append(
-            f"| `{s.strategy}` | {s.source_recall_at_k:.1%} | {s.refusal_accuracy:.1%} | "
-            f"{faith} | {rel} | {rec} | {s.median_latency_ms:.1f} ms | ${s.avg_cost_usd:.5f} |"
+            f"| `{s.strategy}` | {s.retrieval_recall_at_k:.1%} | {s.citation_recall:.1%} | "
+            f"{s.false_refusal_rate:.1%} | {s.refusal_accuracy:.1%} | {faith} | {rel} | {rec} | "
+            f"{s.median_latency_ms:.1f} ms | ${s.avg_cost_usd:.5f} |"
         )
     return "\n".join(lines)
 

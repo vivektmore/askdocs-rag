@@ -179,6 +179,11 @@ resource "azurerm_container_app" "app" {
         value = var.provider_kind
       }
       env {
+        # Container Apps ingress appends the caller's IP to X-Forwarded-For.
+        name  = "TRUSTED_PROXY_HOPS"
+        value = "1"
+      }
+      env {
         name  = "AZURE_OPENAI_ENDPOINT"
         value = var.azure_openai_endpoint
       }

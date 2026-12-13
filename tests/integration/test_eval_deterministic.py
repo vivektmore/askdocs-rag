@@ -1,45 +1,101 @@
-"""Deterministic 40-question evaluation test across all 3 retrieval strategies."""
+"""Deterministic 40-question evaluation through real Postgres (pgvector + tsvector)."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from askdocs.api import build_app
+from askdocs.config import Settings
+from askdocs.db import Engines, QueryLog
+from askdocs.errors import ProviderError
 from askdocs.eval_runner import evaluate_strategy, load_eval_dataset
-from askdocs.models import Strategy
-from askdocs.providers import FakeEmbedder, FakeLLMProvider
+from askdocs.ingest import delete_document, ingest_directory
+from askdocs.models import QueryOutcome, Strategy
+from askdocs.providers import EmbedResult, FakeEmbedder, FakeLLMProvider
 from askdocs.tracing import Tracer
-from tests.conftest import EVAL_DATASET_PATH, InMemoryCorpusRetriever
+from tests.conftest import CORPUS_DIR, EVAL_DATASET_PATH
+
+pytestmark = pytest.mark.postgres
+_NOW = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
 
 
-def test_deterministic_40_question_eval_all_strategies() -> None:
-    from tests.conftest import make_test_settings
+@pytest.fixture
+def seeded_corpus(
+    pg_container_settings: tuple[Settings, Engine, Engines],
+) -> Iterator[tuple[Settings, Engines]]:
+    """Seed the Swanvik corpus for one test and remove it afterwards (the container is shared)."""
+    cfg, _, engines = pg_container_settings
+    embedder = FakeEmbedder(cfg.embedding_dimensions)
+    with Session(engines.write) as s, s.begin():
+        results = ingest_directory(s, embedder, CORPUS_DIR, _NOW)
+    try:
+        yield cfg, engines
+    finally:
+        with Session(engines.write) as s, s.begin():
+            for r in results:
+                delete_document(s, r.source_id)
 
-    settings = make_test_settings(
-        embedding_dimensions=1536, min_vector_similarity=0.20, min_hybrid_vector_floor=0.14
+
+def test_deterministic_40_question_eval_through_postgres(
+    seeded_corpus: tuple[Settings, Engines],
+) -> None:
+    cfg, engines = seeded_corpus
+    settings = cfg.model_copy(
+        update={"min_vector_similarity": 0.20, "min_hybrid_vector_floor": 0.14}
     )
     dataset = load_eval_dataset(EVAL_DATASET_PATH)
     embedder = FakeEmbedder(settings.embedding_dimensions)
-    llm = FakeLLMProvider()
-    tracer = Tracer(settings)
 
     results = {}
-    for strategy in (Strategy.FIXED_VECTOR, Strategy.SECTION_VECTOR, Strategy.SECTION_HYBRID):
-        retriever = InMemoryCorpusRetriever(embedder, strategy=strategy)
-        summary = evaluate_strategy(
-            None,
-            dataset,
-            strategy=strategy,
-            settings=settings,
-            embedder=embedder,
-            llm=llm,
-            tracer=tracer,
-            retriever=retriever,
-            run_ragas=False,
-        )
-        results[strategy] = summary
-        assert summary.total_questions == 40
-        assert summary.citation_validity == 1.0
-        assert summary.avg_cost_usd == 0.0
+    with Session(engines.read) as session:
+        for strategy in (Strategy.FIXED_VECTOR, Strategy.SECTION_VECTOR, Strategy.SECTION_HYBRID):
+            summary = evaluate_strategy(
+                session,
+                dataset,
+                strategy=strategy,
+                settings=settings,
+                embedder=embedder,
+                llm=FakeLLMProvider(),
+                tracer=Tracer(settings),
+            )
+            results[strategy] = summary
+            assert summary.total_questions == 40
+            assert summary.citation_validity == 1.0
+            assert summary.avg_cost_usd == 0.0
 
     hybrid = results[Strategy.SECTION_HYBRID]
-    assert hybrid.source_recall_at_k > results[Strategy.FIXED_VECTOR].source_recall_at_k
-    assert hybrid.source_recall_at_k >= 0.65
-    assert hybrid.refusal_accuracy >= 0.80
+    fixed = results[Strategy.FIXED_VECTOR]
+    assert hybrid.retrieval_recall_at_k >= fixed.retrieval_recall_at_k
+    assert hybrid.citation_recall >= 0.5
+    assert hybrid.refusal_accuracy >= 0.8
+
+
+def test_ask_provider_failure_persists_error_row(
+    pg_container_settings: tuple[Settings, Engine, Engines],
+) -> None:
+    """A 503 from /ask leaves an outcome=error audit row, written by the read role."""
+    cfg, admin_engine, engines = pg_container_settings
+
+    class DownEmbedder:
+        name = "azure"
+        dimensions = cfg.embedding_dimensions
+
+        def embed(self, texts: list[str]) -> EmbedResult:
+            raise ProviderError("provider unavailable after 3 attempts: HTTP 503")
+
+    app = build_app(cfg, engines, embedder=DownEmbedder(), llm=FakeLLMProvider())
+    res = TestClient(app).post("/ask", json={"question": "What are the quiet hours?"})
+    assert res.status_code == 503
+    request_id = res.json()["request_id"]
+
+    # The app roles cannot read query_log back (append-only audit table), so check as admin.
+    with Session(admin_engine) as s:
+        row = s.execute(select(QueryLog).where(QueryLog.request_id == request_id)).scalar_one()
+    assert row.outcome == QueryOutcome.ERROR
+    assert row.tokens_in == 0

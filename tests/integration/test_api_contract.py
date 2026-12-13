@@ -11,7 +11,14 @@ from askdocs.api import build_app
 from askdocs.auth import RateLimiter
 from askdocs.db import Engines
 from askdocs.errors import ConflictError, NotFoundError, ProviderError
-from askdocs.models import AskResponse, Citation, DocumentOut, IngestResult, Strategy
+from askdocs.models import (
+    AskResponse,
+    Citation,
+    DocumentOut,
+    IngestResult,
+    QueryOutcome,
+    Strategy,
+)
 from askdocs.providers import FakeEmbedder, FakeLLMProvider
 from tests.conftest import make_test_settings
 
@@ -215,3 +222,137 @@ def test_documents_crud_auth_and_upload_validation() -> None:
     ):
         d_409 = client.delete("/documents/busy", headers={"Authorization": "Bearer valid-key"})
         assert d_409.status_code == 409
+
+
+def test_ask_provider_failure_logs_error_row_and_returns_request_id() -> None:
+    class DownEmbedder:
+        name = "azure"
+
+        def embed(self, texts: list[str]) -> None:
+            raise ProviderError("provider unavailable after 3 attempts: HTTP 503")
+
+    cfg = make_test_settings()
+    app = build_app(cfg, _mock_engines(), embedder=DownEmbedder(), llm=FakeLLMProvider())  # type: ignore[arg-type]
+    client = TestClient(app)
+    with patch("askdocs.api.Session"), patch("askdocs.api.write_query_log") as log:
+        res = client.post("/ask", json={"question": "What are quiet hours?"})
+    assert res.status_code == 503
+    body = res.json()
+    assert body["request_id"]
+    assert log.call_count == 1
+    assert log.call_args.kwargs["outcome"] == QueryOutcome.ERROR
+    assert log.call_args.kwargs["request_id"] == body["request_id"]
+
+
+def test_ask_success_logs_outcome_after_answer() -> None:
+    cfg = make_test_settings()
+    app = build_app(cfg, _mock_engines(), embedder=FakeEmbedder(64), llm=FakeLLMProvider())
+    client = TestClient(app)
+    refused = AskResponse(
+        request_id="req-9",
+        answer="no",
+        refused=True,
+        refusal_reason="low_relevance",
+        strategy=Strategy.SECTION_HYBRID,
+        provider="fake",
+        citations=[],
+        latency_ms=1.0,
+        tokens_in=0,
+        tokens_out=0,
+        cost_usd=0.0,
+    )
+    with (
+        patch("askdocs.api.Session"),
+        patch("askdocs.api.answer_question", return_value=refused) as ask,
+        patch("askdocs.api.write_query_log") as log,
+    ):
+        res = client.post("/ask", json={"question": "Mortgage pre-approval?"})
+    assert res.status_code == 200
+    assert ask.call_args.kwargs["record_log"] is False
+    assert log.call_args.kwargs["outcome"] == QueryOutcome.REFUSED
+
+
+def test_upload_over_limit_rejected_without_reading_whole_body() -> None:
+    from starlette.datastructures import UploadFile
+
+    cfg = make_test_settings(max_upload_bytes=1024)
+    client = TestClient(build_app(cfg, _mock_engines()))
+    sizes: list[int] = []
+    original = UploadFile.read
+
+    async def recording_read(self: UploadFile, size: int = -1) -> bytes:
+        sizes.append(size)
+        return await original(self, size)
+
+    with (
+        patch("askdocs.api.Session"),
+        patch("askdocs.api.verify_api_key", return_value="local-admin"),
+        patch.object(UploadFile, "read", recording_read),
+    ):
+        res = client.post(
+            "/documents/upload",
+            headers={"Authorization": "Bearer k"},
+            data={"source_id": "big-doc"},
+            files={"file": ("big.md", b"x" * 4096, "text/markdown")},
+        )
+    assert res.status_code == 422
+    assert "byte limit" in res.json()["error"]
+    assert sizes == [1025]
+
+
+def test_rate_limit_keys_on_proxy_appended_client_ip() -> None:
+    cfg = make_test_settings(rate_limit_per_minute=1, trusted_proxy_hops=1)
+    app = build_app(cfg, _mock_engines(), embedder=FakeEmbedder(64), llm=FakeLLMProvider())
+    client = TestClient(app)
+    with (
+        patch("askdocs.api.Session"),
+        patch("askdocs.api.answer_question", return_value=_sample_response()),
+        patch("askdocs.api.write_query_log"),
+    ):
+
+        def ask(xff: str) -> int:
+            res = client.post(
+                "/ask", json={"question": "Quiet hours?"}, headers={"X-Forwarded-For": xff}
+            )
+            return res.status_code
+
+        assert ask("203.0.113.7") == 200
+        # A spoofed left-most entry does not dodge the limit: the proxy appended the real IP.
+        assert ask("198.51.100.99, 203.0.113.7") == 429
+        # A different real client behind the same ingress has its own bucket.
+        assert ask("203.0.113.8") == 200
+
+
+def test_forwarded_header_ignored_without_trusted_proxy() -> None:
+    cfg = make_test_settings(rate_limit_per_minute=1)
+    app = build_app(cfg, _mock_engines(), embedder=FakeEmbedder(64), llm=FakeLLMProvider())
+    client = TestClient(app)
+    with (
+        patch("askdocs.api.Session"),
+        patch("askdocs.api.answer_question", return_value=_sample_response()),
+        patch("askdocs.api.write_query_log"),
+    ):
+        first = client.post(
+            "/ask", json={"question": "Quiet hours?"}, headers={"X-Forwarded-For": "203.0.113.1"}
+        )
+        second = client.post(
+            "/ask", json={"question": "Quiet hours?"}, headers={"X-Forwarded-For": "203.0.113.2"}
+        )
+    assert first.status_code == 200
+    assert second.status_code == 429
+
+
+def _sample_response() -> AskResponse:
+    return AskResponse(
+        request_id="req-rl",
+        answer="Quiet hours are 10:00 PM to 7:00 AM.",
+        refused=True,
+        refusal_reason="low_relevance",
+        strategy=Strategy.SECTION_HYBRID,
+        provider="fake",
+        citations=[],
+        latency_ms=1.0,
+        tokens_in=0,
+        tokens_out=0,
+        cost_usd=0.0,
+    )

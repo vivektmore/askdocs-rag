@@ -77,8 +77,18 @@ class Tracer:
                 model=provider,
                 usage={"input": tokens_in, "output": tokens_out, "total_cost": cost_usd},
             )
-            self._client.flush()
+            # No flush here: the SDK batches events on a background thread, so a slow or
+            # unreachable Langfuse never adds latency to /ask. shutdown() drains the queue.
         except Exception:
             logger.warning(
                 "langfuse trace export failed", extra={"fields": {"request_id": request_id}}
             )
+
+    def shutdown(self) -> None:
+        """Flush queued traces on process exit; never raises."""
+        if self._client is None:
+            return
+        try:
+            self._client.shutdown()
+        except Exception:
+            logger.warning("langfuse shutdown failed; some traces may be lost")

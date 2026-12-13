@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from askdocs.chunking import chunk_by_section, chunk_fixed
+from askdocs.chunking import SECTION_MAX_CHARS, chunk_by_section, chunk_fixed
 from askdocs.models import ChunkingMode
 
 
@@ -66,3 +66,14 @@ def test_chunk_by_section_splits_long_section_and_handles_no_headings() -> None:
     assert len(chunks) > 3
     assert all(c.section == "Long Policy" for c in chunks)
     assert all(len(c.content) <= 250 for c in chunks)
+
+
+def test_section_path_truncated_to_column_width() -> None:
+    long = "H" * 120
+    md = f"# {long}\n\n## {long}\n\n### {long}\n\nBody text for the deep section.\n"
+    drafts = chunk_by_section(md)
+    assert drafts
+    assert all(len(d.section) <= SECTION_MAX_CHARS for d in drafts)
+    assert drafts[-1].section.endswith("...")
+    fixed = chunk_fixed("Some body text that is long enough.", default_section="T" * 400)
+    assert len(fixed[0].section) == SECTION_MAX_CHARS

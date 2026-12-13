@@ -19,6 +19,7 @@ from askdocs.eval_runner import (
     evaluate_strategy,
     format_markdown_table,
     load_eval_dataset,
+    make_ragas_scorer,
     save_results,
 )
 from askdocs.ingest import extract_pdf_text, extract_title, ingest_document
@@ -128,6 +129,7 @@ def main(argv: list[str] | None = None) -> None:
         dataset = load_eval_dataset(args.dataset)
         embedder, llm = build_providers(settings)
         tracer = Tracer(settings)
+        scorer = make_ragas_scorer(settings) if args.ragas else None
         engines = make_engines(settings)
         summaries = []
         with Session(engines.read) as session:
@@ -141,7 +143,7 @@ def main(argv: list[str] | None = None) -> None:
                         embedder=embedder,
                         llm=llm,
                         tracer=tracer,
-                        run_ragas=args.ragas,
+                        ragas_scorer=scorer,
                     )
                 )
         engines.dispose()
