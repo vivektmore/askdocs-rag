@@ -8,6 +8,10 @@ Grounded document Q&A over property management policies with exact chunk citatio
 
 *Swanvik Property Management is a fictional residential property management company used as the reference business; all data is synthetic.*
 
+![A tenant asks for the pet deposit and pet rent for two cats and gets "$600 refundable, $70 a month" with a citation that expands to the exact Pet Policy text; then asks for the rooftop lounge Wi-Fi password, which the policies don't contain, and the assistant refuses instead of guessing](docs/media/ask-and-refuse.gif)
+
+Recorded against the deployed service on Azure (Azure OpenAI `gpt-4o-mini`, `section-hybrid` retrieval; the two model waits are sped up 3x, and the latency shown in the UI is real). The hosted instance is private, so the recording stands in for a live link.
+
 ## What it does
 
 - **Grounded answers with verifiable citations:** Every answer cites the exact `document`, `section`, `chunk_id`, and verbatim excerpt retrieved from Postgres. Post-generation verification strips invented chunk IDs and converts uncited claims into an explicit refusal.
@@ -129,7 +133,8 @@ uv run askdocs eval --strategies fixed-vector,section-vector,section-hybrid --ra
 askdocs-rag/
 ├── data/corpus/               # 8 synthetic Swanvik Property Management policy docs
 ├── docs/
-│   └── adr/                   # 5 Architecture Decision Records
+│   ├── adr/                   # 5 Architecture Decision Records
+│   └── media/                 # README demo GIF
 ├── evals/dataset.json         # 40 curated Q&A pairs (30 answerable, 10 unanswerable)
 ├── infra/                     # Terraform for Azure Container Apps (scale to zero)
 ├── migrations/                # Alembic schema + pgvector/tsvector + Postgres roles
