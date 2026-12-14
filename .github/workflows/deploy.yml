@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/vivektmore/swanvik-policy-desk
+  IMAGE: ghcr.io/vivektmore/policydesk-rag
 
 jobs:
   ci:
@@ -77,8 +77,8 @@ jobs:
       - name: Update the app container
         run: |
           az containerapp update \
-            --name ca-swanvik-policy-desk \
-            --resource-group rg-swanvik-policy-desk \
+            --name ca-policydesk-rag \
+            --resource-group rg-policydesk-rag \
             --container-name app \
             --image "${IMAGE}:${{ needs.image.outputs.sha_tag }}" \
             --output none

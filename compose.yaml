@@ -15,7 +15,7 @@ services:
 
   migrate:
     build: .
-    image: swanvik-policy-desk:local
+    image: policydesk-rag:local
     command: policydesk bootstrap
     env_file: .env
     environment: &app-env
@@ -38,7 +38,7 @@ services:
         required: false
 
   app:
-    image: swanvik-policy-desk:local
+    image: policydesk-rag:local
     env_file: .env
     environment:
       <<: *app-env

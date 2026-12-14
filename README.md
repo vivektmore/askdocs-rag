@@ -1,6 +1,6 @@
 # Swanvik Policy Desk
 
-[![CI](https://github.com/vivektmore/swanvik-policy-desk/actions/workflows/ci.yml/badge.svg)](https://github.com/vivektmore/swanvik-policy-desk/actions/workflows/ci.yml)
+[![CI](https://github.com/vivektmore/policydesk-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/vivektmore/policydesk-rag/actions/workflows/ci.yml)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -130,7 +130,7 @@ uv run policydesk eval --strategies fixed-vector,section-vector,section-hybrid -
 ## Project structure
 
 ```text
-swanvik-policy-desk/
+policydesk-rag/
 ├── data/corpus/               # 8 synthetic Swanvik Property Management policy docs
 ├── docs/
 │   ├── adr/                   # 5 Architecture Decision Records
@@ -175,14 +175,14 @@ swanvik-policy-desk/
 
 You need an Azure subscription, an Azure OpenAI resource with chat and embedding deployments, and the image published to GHCR first.
 
-1. **Publish the image.** Push a version tag (`git tag v0.1.0 && git push --tags`) or run **Deploy** manually. The workflow runs every CI check first, then pushes `ghcr.io/vivektmore/swanvik-policy-desk`. Make the GHCR package public: the Container App pulls it without registry credentials. On this first run the workflow's `deploy` job fails, because the Container App and the GitHub secrets don't exist yet; that's expected.
-2. **Provision with Terraform** (scale-to-zero Container App `ca-swanvik-policy-desk` in `rg-swanvik-policy-desk`, plus an OIDC identity for GitHub Actions). Pass your own values on the command line or in an untracked `*.tfvars` file (git-ignored), never in the repo:
+1. **Publish the image.** Push a version tag (`git tag v0.1.0 && git push --tags`) or run **Deploy** manually. The workflow runs every CI check first, then pushes `ghcr.io/vivektmore/policydesk-rag`. Make the GHCR package public: the Container App pulls it without registry credentials. On this first run the workflow's `deploy` job fails, because the Container App and the GitHub secrets don't exist yet; that's expected.
+2. **Provision with Terraform** (scale-to-zero Container App `ca-policydesk-rag` in `rg-policydesk-rag`, plus an OIDC identity for GitHub Actions). Pass your own values on the command line or in an untracked `*.tfvars` file (git-ignored), never in the repo:
    ```bash
    cd infra
    terraform init
    terraform apply \
      -var="subscription_id=<your-subscription-id>" \
-     -var="image=ghcr.io/vivektmore/swanvik-policy-desk:<sha-tag>" \
+     -var="image=ghcr.io/vivektmore/policydesk-rag:<sha-tag>" \
      -var="bootstrap_api_key=<new-random-key>" \
      -var="azure_openai_endpoint=https://<your-resource>.openai.azure.com/" \
      -var="azure_openai_api_key=<key>"
