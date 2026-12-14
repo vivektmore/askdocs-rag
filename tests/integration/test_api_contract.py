@@ -8,11 +8,11 @@ from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
-from askdocs.api import build_app
-from askdocs.auth import RateLimiter
-from askdocs.db import Engines
-from askdocs.errors import ConflictError, NotFoundError, ProviderError
-from askdocs.models import (
+from policydesk.api import build_app
+from policydesk.auth import RateLimiter
+from policydesk.db import Engines
+from policydesk.errors import ConflictError, NotFoundError, ProviderError
+from policydesk.models import (
     AskResponse,
     Citation,
     DocumentOut,
@@ -20,7 +20,7 @@ from askdocs.models import (
     QueryOutcome,
     Strategy,
 )
-from askdocs.providers import FakeEmbedder, FakeLLMProvider
+from policydesk.providers import FakeEmbedder, FakeLLMProvider
 from tests.conftest import make_test_settings
 
 
@@ -89,8 +89,8 @@ def test_ask_endpoint_success_rate_limit_and_provider_error() -> None:
     )
 
     with (
-        patch("askdocs.api.Session"),
-        patch("askdocs.api.answer_question", return_value=fake_answer),
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.answer_question", return_value=fake_answer),
     ):
         r1 = client.post("/ask", json={"question": "What are quiet hours?"})
         assert r1.status_code == 200
@@ -109,8 +109,8 @@ def test_ask_endpoint_success_rate_limit_and_provider_error() -> None:
     app_err = build_app(cfg, engines, limiter=RateLimiter(limit_per_minute=10))
     err_client = TestClient(app_err)
     with (
-        patch("askdocs.api.Session"),
-        patch("askdocs.api.answer_question", side_effect=ProviderError("upstream timeout")),
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.answer_question", side_effect=ProviderError("upstream timeout")),
     ):
         r_err = err_client.post("/ask", json={"question": "What are quiet hours?"})
         assert r_err.status_code == 503
@@ -135,7 +135,7 @@ def test_documents_crud_auth_and_upload_validation() -> None:
             updated_at=now,
         )
     ]
-    with patch("askdocs.api.Session"), patch("askdocs.api.list_documents", return_value=docs):
+    with patch("policydesk.api.Session"), patch("policydesk.api.list_documents", return_value=docs):
         res = client.get("/documents")
         assert res.status_code == 200
         assert len(res.json()["documents"]) == 1
@@ -153,9 +153,9 @@ def test_documents_crud_auth_and_upload_validation() -> None:
         source_id="new-doc", status="created", fixed_chunks=1, section_chunks=1
     )
     with (
-        patch("askdocs.api.Session"),
-        patch("askdocs.api.verify_api_key", return_value="admin"),
-        patch("askdocs.api.ingest_document", return_value=ingest_res),
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.verify_api_key", return_value="admin"),
+        patch("policydesk.api.ingest_document", return_value=ingest_res),
     ):
         ok = client.post(
             "/documents",
@@ -203,25 +203,25 @@ def test_documents_crud_auth_and_upload_validation() -> None:
 
     # DELETE 204, 404, 409
     with (
-        patch("askdocs.api.Session"),
-        patch("askdocs.api.verify_api_key", return_value="admin"),
-        patch("askdocs.api.delete_document", return_value=None),
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.verify_api_key", return_value="admin"),
+        patch("policydesk.api.delete_document", return_value=None),
     ):
         d_ok = client.delete("/documents/new-doc", headers={"Authorization": "Bearer valid-key"})
         assert d_ok.status_code == 204
 
     with (
-        patch("askdocs.api.Session"),
-        patch("askdocs.api.verify_api_key", return_value="admin"),
-        patch("askdocs.api.delete_document", side_effect=NotFoundError("missing")),
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.verify_api_key", return_value="admin"),
+        patch("policydesk.api.delete_document", side_effect=NotFoundError("missing")),
     ):
         d_404 = client.delete("/documents/nope", headers={"Authorization": "Bearer valid-key"})
         assert d_404.status_code == 404
 
     with (
-        patch("askdocs.api.Session"),
-        patch("askdocs.api.verify_api_key", return_value="admin"),
-        patch("askdocs.api.delete_document", side_effect=ConflictError("conflict")),
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.verify_api_key", return_value="admin"),
+        patch("policydesk.api.delete_document", side_effect=ConflictError("conflict")),
     ):
         d_409 = client.delete("/documents/busy", headers={"Authorization": "Bearer valid-key"})
         assert d_409.status_code == 409
@@ -237,7 +237,7 @@ def test_ask_provider_failure_logs_error_row_and_returns_request_id() -> None:
     cfg = make_test_settings()
     app = build_app(cfg, _mock_engines(), embedder=DownEmbedder(), llm=FakeLLMProvider())  # type: ignore[arg-type]
     client = TestClient(app)
-    with patch("askdocs.api.Session"), patch("askdocs.api.write_query_log") as log:
+    with patch("policydesk.api.Session"), patch("policydesk.api.write_query_log") as log:
         res = client.post("/ask", json={"question": "What are quiet hours?"})
     assert res.status_code == 503
     body = res.json()
@@ -265,9 +265,9 @@ def test_ask_success_logs_outcome_after_answer() -> None:
         cost_usd=0.0,
     )
     with (
-        patch("askdocs.api.Session"),
-        patch("askdocs.api.answer_question", return_value=refused) as ask,
-        patch("askdocs.api.write_query_log") as log,
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.answer_question", return_value=refused) as ask,
+        patch("policydesk.api.write_query_log") as log,
     ):
         res = client.post("/ask", json={"question": "Mortgage pre-approval?"})
     assert res.status_code == 200
@@ -288,8 +288,8 @@ def test_upload_file_part_read_is_bounded() -> None:
         return await original(self, size)
 
     with (
-        patch("askdocs.api.Session"),
-        patch("askdocs.api.verify_api_key", return_value="local-admin"),
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.verify_api_key", return_value="local-admin"),
         patch.object(UploadFile, "read", recording_read),
     ):
         res = client.post(
@@ -308,9 +308,9 @@ def test_rate_limit_keys_on_proxy_appended_client_ip() -> None:
     app = build_app(cfg, _mock_engines(), embedder=FakeEmbedder(64), llm=FakeLLMProvider())
     client = TestClient(app)
     with (
-        patch("askdocs.api.Session"),
-        patch("askdocs.api.answer_question", return_value=_sample_response()),
-        patch("askdocs.api.write_query_log"),
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.answer_question", return_value=_sample_response()),
+        patch("policydesk.api.write_query_log"),
     ):
 
         def ask(xff: str) -> int:
@@ -331,9 +331,9 @@ def test_forwarded_header_ignored_without_trusted_proxy() -> None:
     app = build_app(cfg, _mock_engines(), embedder=FakeEmbedder(64), llm=FakeLLMProvider())
     client = TestClient(app)
     with (
-        patch("askdocs.api.Session"),
-        patch("askdocs.api.answer_question", return_value=_sample_response()),
-        patch("askdocs.api.write_query_log"),
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.answer_question", return_value=_sample_response()),
+        patch("policydesk.api.write_query_log"),
     ):
         first = client.post(
             "/ask", json={"question": "Quiet hours?"}, headers={"X-Forwarded-For": "203.0.113.1"}
@@ -398,7 +398,10 @@ def test_upload_checks_api_key_before_validating_the_file() -> None:
 def test_upload_rejects_source_id_longer_than_column() -> None:
     cfg = make_test_settings()
     client = TestClient(build_app(cfg, _mock_engines()))
-    with patch("askdocs.api.Session"), patch("askdocs.api.verify_api_key", return_value="admin"):
+    with (
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.verify_api_key", return_value="admin"),
+    ):
         res = client.post(
             "/documents/upload",
             headers={"Authorization": "Bearer k"},
@@ -418,10 +421,10 @@ def test_json_ingest_checks_api_key_before_validating_the_body() -> None:
 def test_ingest_race_on_new_source_id_maps_to_409() -> None:
     client = TestClient(build_app(make_test_settings(), _mock_engines()))
     with (
-        patch("askdocs.api.Session"),
-        patch("askdocs.api.verify_api_key", return_value="admin"),
+        patch("policydesk.api.Session"),
+        patch("policydesk.api.verify_api_key", return_value="admin"),
         patch(
-            "askdocs.api.ingest_document",
+            "policydesk.api.ingest_document",
             side_effect=ConflictError("document 'new-doc' is being ingested by another request"),
         ),
     ):

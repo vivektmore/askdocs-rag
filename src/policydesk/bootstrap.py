@@ -12,11 +12,11 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from tenacity import Retrying, stop_after_delay, wait_exponential
 
-from askdocs.auth import create_api_key
-from askdocs.config import Settings
-from askdocs.db import make_admin_engine
-from askdocs.ingest import ingest_directory
-from askdocs.providers import build_providers
+from policydesk.auth import create_api_key
+from policydesk.config import Settings
+from policydesk.db import make_admin_engine
+from policydesk.ingest import ingest_directory
+from policydesk.providers import build_providers
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +64,8 @@ def verify_embedding_dimensions(admin: Engine, expected: int) -> None:
 def ensure_login_roles(admin: Engine, settings: Settings) -> None:
     """Create or update login users and grant membership in least-privilege group roles."""
     pairs = [
-        (settings.database_url_read.get_secret_value(), "askdocs_read"),
-        (settings.database_url_write.get_secret_value(), "askdocs_write"),
+        (settings.database_url_read.get_secret_value(), "policydesk_read"),
+        (settings.database_url_write.get_secret_value(), "policydesk_write"),
     ]
     raw = admin.raw_connection()
     conn = raw.driver_connection

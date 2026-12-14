@@ -1,4 +1,4 @@
-# AskDocs RAG: notes for AI coding agents
+# Swanvik Policy Desk: notes for AI coding agents
 
 A document Q&A service and lightweight UI for Swanvik Property Management with source citations, refusal gating, hybrid pgvector retrieval, and a Ragas evaluation harness.
 Swanvik Property Management is a fictional residential property management company used as the reference business; all data is synthetic.
@@ -8,20 +8,20 @@ Swanvik Property Management is a fictional residential property management compa
 - Run the stack (Postgres+pgvector, migrate/seed, HTTP on :8000): `cp .env.example .env && docker compose up --build`
 - Run with local Ollama models: `PROVIDER=ollama EMBEDDING_DIMENSIONS=768 docker compose --profile ollama up --build`
 - Run with local Langfuse tracing: `docker compose --profile tracing up --build`
-- Run the server directly: `uv run askdocs serve` (needs `DATABASE_URL_READ/WRITE`)
-- Migrate, create roles and seed corpus: `uv run askdocs bootstrap` (needs `DATABASE_URL_ADMIN`)
-- Ingest a local Markdown or PDF file: `uv run askdocs ingest path/to/policy.md`
-- Create an API key: `uv run askdocs create-key --name <name>`
-- Run evals: `uv run askdocs eval --strategies fixed-vector,section-vector,section-hybrid` (add `--ragas` with `--extra eval` and `PROVIDER=azure` or `ollama`)
+- Run the server directly: `uv run policydesk serve` (needs `DATABASE_URL_READ/WRITE`)
+- Migrate, create roles and seed corpus: `uv run policydesk bootstrap` (needs `DATABASE_URL_ADMIN`)
+- Ingest a local Markdown or PDF file: `uv run policydesk ingest path/to/policy.md`
+- Create an API key: `uv run policydesk create-key --name <name>`
+- Run evals: `uv run policydesk eval --strategies fixed-vector,section-vector,section-hybrid` (add `--ragas` with `--extra eval` and `PROVIDER=azure` or `ollama`)
 - Tests (needs Docker for Postgres tests): `uv run pytest` (coverage gate 80%)
 - Unit tests only: `uv run pytest tests/unit --no-cov`
-- End-to-end (needs compose stack up): `ASKDOCS_URL=http://localhost:8000 ASKDOCS_API_KEY=<key> uv run pytest -m e2e tests/e2e --no-cov`
+- End-to-end (needs compose stack up): `POLICYDESK_URL=http://localhost:8000 POLICYDESK_API_KEY=<key> uv run pytest -m e2e tests/e2e --no-cov`
 - Lint and format: `uv run ruff check .` and `uv run ruff format --check .`
 - Types: `uv run mypy` (strict, `src/` only)
 - Post-deploy check: `uv run python scripts/smoke.py --url <url>`
 
 ## Layout
-- `src/askdocs/`: flat modules, one per concern
+- `src/policydesk/`: flat modules, one per concern
   - `api.py` FastAPI app, routes, `/health`, static UI; `cli.py` entry point
   - `chunking.py` and `scoring.py` pure rules (no I/O); `retrieval.py` vector + hybrid RRF
   - `providers.py` LLM & Embedder Protocols (Azure OpenAI, Ollama, Fake); `rag.py` orchestration
@@ -32,7 +32,7 @@ Swanvik Property Management is a fictional residential property management compa
 
 ## Conventions
 - Pure logic (`chunking.py`, `scoring.py`) takes plain data and does zero I/O.
-- Prompts live in `src/askdocs/prompts/` and are reviewed like code; retrieved chunks are fenced as untrusted data.
+- Prompts live in `src/policydesk/prompts/` and are reviewed like code; retrieved chunks are fenced as untrusted data.
 - Every non-refused answer must pass citation verification against retrieved chunk IDs; uncited answers convert to refusals.
 - Ingestion is idempotent by `source_id` + `content_sha256` and replaces both chunk sets atomically in one transaction.
 - `/ask` never holds a DB transaction across the LLM call: retrieval uses its own short session and the `query_log` row (ok, refused or error) is written afterwards.

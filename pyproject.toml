@@ -1,6 +1,6 @@
 [project]
-name = "askdocs-rag"
-version = "0.1.0"
+name = "swanvik-policy-desk"
+version = "0.2.0"
 description = "Document Q&A service with citations, explicit refusal, hybrid pgvector retrieval, and Ragas evaluation."
 readme = "README.md"
 authors = [{ name = "vivektmore" }]
@@ -27,7 +27,7 @@ eval = [
 ]
 
 [project.scripts]
-askdocs = "askdocs.cli:main"
+policydesk = "policydesk.cli:main"
 
 [tool.uv]
 # langfuse 2.x caps packaging<25, which blocks the patched virtualenv (needs packaging>=26.3)
@@ -36,7 +36,7 @@ askdocs = "askdocs.cli:main"
 override-dependencies = ["packaging>=26.3"]
 
 [tool.uv.build-backend]
-module-name = "askdocs"
+module-name = "policydesk"
 
 [build-system]
 requires = ["uv_build>=0.9.0,<0.14.0"]
@@ -74,7 +74,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-m 'not e2e' --cov=askdocs --cov-branch --cov-report=term-missing"
+addopts = "-m 'not e2e' --cov=policydesk --cov-branch --cov-report=term-missing"
 markers = [
     "e2e: end-to-end tests that need a running compose stack",
     "postgres: integration tests that require Docker and Testcontainers Postgres",

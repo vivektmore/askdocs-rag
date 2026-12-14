@@ -1,9 +1,9 @@
-"""Alembic environment for AskDocs RAG."""
+"""Alembic environment for Swanvik Policy Desk."""
 
 from alembic import context
 from sqlalchemy import create_engine
 
-from askdocs.config import load_settings
+from policydesk.config import load_settings
 
 config = context.config
 

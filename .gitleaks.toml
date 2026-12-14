@@ -6,7 +6,7 @@ useDefault = true
 description = "Known non-secret local development values"
 regexTarget = "match"
 regexes = [
-    '''adk_local_development_key_not_secret''',
+    '''pdk_local_development_key_not_secret''',
     '''local-dev-nextauth-secret-not-for-prod''',
     '''local-dev-salt-not-for-prod''',
 ]

@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/vivektmore/askdocs-rag
+  IMAGE: ghcr.io/vivektmore/swanvik-policy-desk
 
 jobs:
   ci:
@@ -77,8 +77,8 @@ jobs:
       - name: Update the app container
         run: |
           az containerapp update \
-            --name ca-askdocs-rag \
-            --resource-group rg-askdocs-rag \
+            --name ca-swanvik-policy-desk \
+            --resource-group rg-swanvik-policy-desk \
             --container-name app \
             --image "${IMAGE}:${{ needs.image.outputs.sha_tag }}" \
             --output none
@@ -93,5 +93,5 @@ jobs:
 
       - name: Smoke test
         env:
-          APP_URL: ${{ secrets.ASKDOCS_APP_URL }}
+          APP_URL: ${{ secrets.POLICYDESK_APP_URL }}
         run: uv run python scripts/smoke.py --url "$APP_URL" --timeout 180

@@ -10,22 +10,22 @@ from pathlib import Path
 import uvicorn
 from sqlalchemy.orm import Session
 
-from askdocs.api import build_app
-from askdocs.auth import create_api_key
-from askdocs.bootstrap import run_bootstrap
-from askdocs.config import load_settings
-from askdocs.db import make_admin_engine, make_engines
-from askdocs.eval_runner import (
+from policydesk.api import build_app
+from policydesk.auth import create_api_key
+from policydesk.bootstrap import run_bootstrap
+from policydesk.config import load_settings
+from policydesk.db import make_admin_engine, make_engines
+from policydesk.eval_runner import (
     evaluate_strategy,
     format_markdown_table,
     load_eval_dataset,
     make_ragas_scorer,
     save_results,
 )
-from askdocs.ingest import SOURCE_ID_RE, extract_pdf_text, extract_title, ingest_document
-from askdocs.models import Strategy
-from askdocs.providers import build_providers
-from askdocs.tracing import Tracer
+from policydesk.ingest import SOURCE_ID_RE, extract_pdf_text, extract_title, ingest_document
+from policydesk.models import Strategy
+from policydesk.providers import build_providers
+from policydesk.tracing import Tracer
 
 
 class JsonFormatter(logging.Formatter):
@@ -61,7 +61,7 @@ def _parse_strategies(value: str) -> list[Strategy]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="askdocs")
+    parser = argparse.ArgumentParser(prog="policydesk")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("serve", help="run the FastAPI HTTP server")
     commands.add_parser("bootstrap", help="migrate, create roles, and seed the corpus")

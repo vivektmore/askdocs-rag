@@ -9,10 +9,10 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from askdocs.db import ApiKey
-from askdocs.errors import ConflictError
+from policydesk.db import ApiKey
+from policydesk.errors import ConflictError
 
-KEY_PREFIX = "adk_"
+KEY_PREFIX = "pdk_"
 WINDOW_SECONDS = 60.0
 
 

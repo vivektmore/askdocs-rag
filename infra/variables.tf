@@ -11,7 +11,7 @@ variable "location" {
 
 variable "image" {
   type        = string
-  description = "Container image URI from GHCR (e.g. ghcr.io/vivektmore/askdocs-rag:sha-abcdef1)."
+  description = "Container image URI from GHCR (e.g. ghcr.io/vivektmore/swanvik-policy-desk:sha-abcdef1)."
 }
 
 variable "bootstrap_api_key" {
@@ -46,14 +46,14 @@ variable "azure_openai_api_key" {
 
 variable "github_repo" {
   type        = string
-  default     = "vivektmore/askdocs-rag"
+  default     = "vivektmore/swanvik-policy-desk"
   description = "GitHub repository allowed to deploy via OIDC."
 }
 
 variable "tags" {
   type = map(string)
   default = {
-    project = "askdocs-rag"
+    project = "swanvik-policy-desk"
     env     = "prod"
     owner   = "vivek"
   }

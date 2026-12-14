@@ -21,8 +21,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects import postgresql as pg
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from askdocs.config import Settings
-from askdocs.models import ChunkingMode, QueryOutcome, Strategy
+from policydesk.config import Settings
+from policydesk.models import ChunkingMode, QueryOutcome, Strategy
 
 
 def _vals(enum_cls: type[ChunkingMode] | type[Strategy] | type[QueryOutcome]) -> list[str]:

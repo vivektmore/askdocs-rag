@@ -1,6 +1,6 @@
-# AskDocs RAG
+# Swanvik Policy Desk
 
-[![CI](https://github.com/vivektmore/askdocs-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/vivektmore/askdocs-rag/actions/workflows/ci.yml)
+[![CI](https://github.com/vivektmore/swanvik-policy-desk/actions/workflows/ci.yml/badge.svg)](https://github.com/vivektmore/swanvik-policy-desk/actions/workflows/ci.yml)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
@@ -75,7 +75,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) to ask questions, switch ret
 | Re-ingesting an updated policy doc | `SHA-256` hash of the document's text, stored per `source_id` | Unchanged files are skipped; changed files replace both chunk sets (fixed and section) atomically in one transaction |
 | Over-long headings or titles | Section paths and titles clipped to the 255-character column width | Ingested normally instead of failing with a database error |
 | Scanned / image-only, password-protected, damaged or oversized PDF | `pypdf` empty-text and password checks; `MAX_UPLOAD_BYTES` checked on the file part, and every request body capped before parsing | Unreadable or too-large files get `422`; bodies over the cap get `413` before anything is written to disk; the API key is checked first |
-| Embedding dimension mismatch across providers | `askdocs bootstrap` inspects `pg_attribute` vector dimension | Fails fast with exact current vs. configured dimensions and recovery steps |
+| Embedding dimension mismatch across providers | `policydesk bootstrap` inspects `pg_attribute` vector dimension | Fails fast with exact current vs. configured dimensions and recovery steps |
 | Upstream LLM / embedding 429 or timeout | `tenacity` retry with exponential backoff, capped by attempts (`LLM_MAX_RETRIES`) and total time (`LLM_TOTAL_BUDGET_SECONDS`); embeddings sent in batches of 64 | Retries transient errors within budget; persistent failures and malformed provider responses return a generic `503` with `request_id` (details go to the log) and an `outcome=error` row in `query_log` |
 | Public `/ask` abuse | In-memory fixed-window (60 s) rate limiter per client IP (`RATE_LIMIT_PER_MINUTE`); behind a proxy the IP comes from `X-Forwarded-For` (`TRUSTED_PROXY_HOPS`, 1 on Azure) | Returns `429 Too Many Requests` without hitting upstream providers |
 | Two first-time uploads of the same `source_id` at once | Unique constraint on `documents.source_id` | The second gets `409 Conflict` and can retry |
@@ -86,7 +86,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) to ask questions, switch ret
 Measured on `2026-12-13` through real Postgres (pgvector + `tsvector`, Testcontainers) with the deterministic `fake` provider over all 40 questions in `evals/dataset.json` (30 answerable, 10 unanswerable) and the `.env.example` thresholds:
 
 - **Automated test suite:** 75 unit, contract and Testcontainers Postgres tests (Postgres tests need Docker; 2 Ragas wiring tests skip without `--extra eval`), plus 2 compose e2e tests in CI
-- **Branch coverage (`src/askdocs`):** about 92% in CI (enforced floor: 80%)
+- **Branch coverage (`src/policydesk`):** about 92% in CI (enforced floor: 80%)
 
 ### Retrieval & refusal evaluation (`evals/dataset.json`, 40 questions, `PROVIDER=fake`)
 
@@ -116,7 +116,7 @@ To compute LLM-judge Ragas metrics (**Faithfulness**, **Answer Relevancy**, **Co
 
 ```bash
 uv sync --extra eval
-uv run askdocs eval --strategies fixed-vector,section-vector,section-hybrid --ragas
+uv run policydesk eval --strategies fixed-vector,section-vector,section-hybrid --ragas
 ```
 
 ## Tech stack
@@ -130,7 +130,7 @@ uv run askdocs eval --strategies fixed-vector,section-vector,section-hybrid --ra
 ## Project structure
 
 ```text
-askdocs-rag/
+swanvik-policy-desk/
 ├── data/corpus/               # 8 synthetic Swanvik Property Management policy docs
 ├── docs/
 │   ├── adr/                   # 5 Architecture Decision Records
@@ -139,7 +139,7 @@ askdocs-rag/
 ├── infra/                     # Terraform for Azure Container Apps (scale to zero)
 ├── migrations/                # Alembic schema + pgvector/tsvector + Postgres roles
 ├── scripts/smoke.py           # Post-deploy /health and /ask smoke check
-├── src/askdocs/               # Flat application package (config, chunking, scoring, rag, api, cli)
+├── src/policydesk/               # Flat application package (config, chunking, scoring, rag, api, cli)
 ├── tests/
 │   ├── unit/                  # Pure logic, providers, auth, pipeline, CLI tests
 │   ├── integration/           # API contract, 40-question eval through Postgres, roles and grants
@@ -175,21 +175,21 @@ askdocs-rag/
 
 You need an Azure subscription, an Azure OpenAI resource with chat and embedding deployments, and the image published to GHCR first.
 
-1. **Publish the image.** Push a version tag (`git tag v0.1.0 && git push --tags`) or run **Deploy** manually. The workflow runs every CI check first, then pushes `ghcr.io/vivektmore/askdocs-rag`. Make the GHCR package public: the Container App pulls it without registry credentials. On this first run the workflow's `deploy` job fails, because the Container App and the GitHub secrets don't exist yet; that's expected.
-2. **Provision with Terraform** (scale-to-zero Container App `ca-askdocs-rag` in `rg-askdocs-rag`, plus an OIDC identity for GitHub Actions). Pass your own values on the command line or in an untracked `*.tfvars` file (git-ignored), never in the repo:
+1. **Publish the image.** Push a version tag (`git tag v0.1.0 && git push --tags`) or run **Deploy** manually. The workflow runs every CI check first, then pushes `ghcr.io/vivektmore/swanvik-policy-desk`. Make the GHCR package public: the Container App pulls it without registry credentials. On this first run the workflow's `deploy` job fails, because the Container App and the GitHub secrets don't exist yet; that's expected.
+2. **Provision with Terraform** (scale-to-zero Container App `ca-swanvik-policy-desk` in `rg-swanvik-policy-desk`, plus an OIDC identity for GitHub Actions). Pass your own values on the command line or in an untracked `*.tfvars` file (git-ignored), never in the repo:
    ```bash
    cd infra
    terraform init
    terraform apply \
      -var="subscription_id=<your-subscription-id>" \
-     -var="image=ghcr.io/vivektmore/askdocs-rag:<sha-tag>" \
+     -var="image=ghcr.io/vivektmore/swanvik-policy-desk:<sha-tag>" \
      -var="bootstrap_api_key=<new-random-key>" \
      -var="azure_openai_endpoint=https://<your-resource>.openai.azure.com/" \
      -var="azure_openai_api_key=<key>"
    ```
-3. **Configure GitHub.** Create a `production` environment with the secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (from the Terraform outputs) and `ASKDOCS_APP_URL`. Later tags then build, roll out a new revision and verify `/health` and `/ask` via `scripts/smoke.py`.
+3. **Configure GitHub.** Create a `production` environment with the secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (from the Terraform outputs) and `POLICYDESK_APP_URL`. Later tags then build, roll out a new revision and verify `/health` and `/ask` via `scripts/smoke.py`.
 
-The default refusal thresholds are tuned for Azure OpenAI `text-embedding-3-small` (see [Numbers](#numbers)); re-tune them with `askdocs eval` if you change the embedding model or the corpus.
+The default refusal thresholds are tuned for Azure OpenAI `text-embedding-3-small` (see [Numbers](#numbers)); re-tune them with `policydesk eval` if you change the embedding model or the corpus.
 
 ## Possible next steps
 

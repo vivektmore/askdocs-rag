@@ -6,9 +6,9 @@ from typing import Protocol
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from askdocs.db import Chunk, Document
-from askdocs.models import ChunkingMode, Strategy
-from askdocs.scoring import RetrievedChunk, rrf_merge
+from policydesk.db import Chunk, Document
+from policydesk.models import ChunkingMode, Strategy
+from policydesk.scoring import RetrievedChunk, rrf_merge
 
 _FTS_TOKEN_RE = re.compile(r"[a-z0-9]+")
 _FTS_OPERATORS = frozenset({"and", "or", "not"})

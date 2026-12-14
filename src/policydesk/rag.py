@@ -13,13 +13,13 @@ from pathlib import Path
 from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
-from askdocs.config import Settings
-from askdocs.db import QueryLog
-from askdocs.errors import ProviderError
-from askdocs.models import AskResponse, ChunkingMode, Citation, QueryOutcome, Strategy
-from askdocs.providers import Embedder, LLMProvider
-from askdocs.retrieval import Retriever, retriever_for
-from askdocs.scoring import (
+from policydesk.config import Settings
+from policydesk.db import QueryLog
+from policydesk.errors import ProviderError
+from policydesk.models import AskResponse, ChunkingMode, Citation, QueryOutcome, Strategy
+from policydesk.providers import Embedder, LLMProvider
+from policydesk.retrieval import Retriever, retriever_for
+from policydesk.scoring import (
     REFUSAL_MESSAGE,
     RetrievedChunk,
     estimate_cost_usd,
@@ -27,7 +27,7 @@ from askdocs.scoring import (
     passes_relevance_gate,
     verify_citations,
 )
-from askdocs.tracing import Tracer
+from policydesk.tracing import Tracer
 
 _PROMPT_PATH = Path(__file__).resolve().parent / "prompts" / "qa_v1.txt"
 

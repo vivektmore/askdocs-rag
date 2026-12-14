@@ -9,15 +9,15 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from askdocs.auth import create_api_key, verify_api_key
-from askdocs.bootstrap import ensure_login_roles, run_bootstrap, verify_embedding_dimensions
-from askdocs.cli import main
-from askdocs.db import ApiKey, Document, Engines
-from askdocs.errors import ConflictError, NotFoundError, ValidationError
-from askdocs.ingest import delete_document, ingest_directory, ingest_document, list_documents
-from askdocs.models import ChunkingMode, IngestResult, Strategy
-from askdocs.providers import FakeEmbedder
-from askdocs.retrieval import HybridRRFRetriever, VectorRetriever, _fts_query_text, retriever_for
+from policydesk.auth import create_api_key, verify_api_key
+from policydesk.bootstrap import ensure_login_roles, run_bootstrap, verify_embedding_dimensions
+from policydesk.cli import main
+from policydesk.db import ApiKey, Document, Engines
+from policydesk.errors import ConflictError, NotFoundError, ValidationError
+from policydesk.ingest import delete_document, ingest_directory, ingest_document, list_documents
+from policydesk.models import ChunkingMode, IngestResult, Strategy
+from policydesk.providers import FakeEmbedder
+from policydesk.retrieval import HybridRRFRetriever, VectorRetriever, _fts_query_text, retriever_for
 from tests.conftest import make_test_settings
 
 
@@ -27,22 +27,22 @@ def test_auth_create_and_verify_api_key_mocked_session() -> None:
     session.scalars.return_value.first.return_value = None
 
     key = create_api_key(session, "ops-bot", now)
-    assert key.startswith("adk_")
+    assert key.startswith("pdk_")
     session.add.assert_called_once()
 
     # Existing key with same name is idempotent
     existing = ApiKey(name="ops-bot", key_hash="h", created_at=now, revoked_at=None)
     session.scalars.return_value.first.return_value = existing
-    same = create_api_key(session, "ops-bot", now, key="adk_fixed")
-    assert same == "adk_fixed"
+    same = create_api_key(session, "ops-bot", now, key="pdk_fixed")
+    assert same == "pdk_fixed"
 
     # Existing key with different name raises ConflictError
     with pytest.raises(ConflictError):
-        create_api_key(session, "other-bot", now, key="adk_fixed")
+        create_api_key(session, "other-bot", now, key="pdk_fixed")
 
-    assert verify_api_key(session, "adk_fixed") == "ops-bot"
+    assert verify_api_key(session, "pdk_fixed") == "ops-bot"
     session.scalars.return_value.first.return_value = None
-    assert verify_api_key(session, "adk_missing") is None
+    assert verify_api_key(session, "pdk_missing") is None
 
 
 def test_ingest_document_lifecycle_and_delete_mocked_session(tmp_path: Path) -> None:
@@ -87,7 +87,7 @@ def test_ingest_document_lifecycle_and_delete_mocked_session(tmp_path: Path) -> 
         created_at=now,
         updated_at=now,
     )
-    with patch("askdocs.ingest.sha256_text", return_value="same"):
+    with patch("policydesk.ingest.sha256_text", return_value="same"):
         session.scalars.return_value.one_or_none.return_value = existing
         session.execute.return_value.all.return_value = [
             (ChunkingMode.FIXED, 2),
@@ -216,15 +216,15 @@ def test_bootstrap_helpers_and_cli_subcommands(tmp_path: Path) -> None:
     now = datetime(2026, 12, 12, tzinfo=UTC)
     mock_engines = Engines(read=MagicMock(), write=MagicMock())
     with (
-        patch("askdocs.bootstrap.wait_for_db"),
-        patch("askdocs.bootstrap.migrate"),
-        patch("askdocs.bootstrap.make_admin_engine", return_value=admin),
-        patch("askdocs.bootstrap.verify_embedding_dimensions"),
-        patch("askdocs.bootstrap.ensure_login_roles"),
-        patch("askdocs.bootstrap.Session"),
-        patch("askdocs.bootstrap.create_api_key"),
+        patch("policydesk.bootstrap.wait_for_db"),
+        patch("policydesk.bootstrap.migrate"),
+        patch("policydesk.bootstrap.make_admin_engine", return_value=admin),
+        patch("policydesk.bootstrap.verify_embedding_dimensions"),
+        patch("policydesk.bootstrap.ensure_login_roles"),
+        patch("policydesk.bootstrap.Session"),
+        patch("policydesk.bootstrap.create_api_key"),
         patch(
-            "askdocs.bootstrap.ingest_directory",
+            "policydesk.bootstrap.ingest_directory",
             return_value=[
                 IngestResult(source_id="01", status="created", fixed_chunks=1, section_chunks=1)
             ],
@@ -234,21 +234,21 @@ def test_bootstrap_helpers_and_cli_subcommands(tmp_path: Path) -> None:
 
     # CLI create-key, ingest, serve, and invalid strategy
     with (
-        patch("askdocs.cli.load_settings", return_value=cfg),
-        patch("askdocs.cli.make_admin_engine", return_value=admin),
-        patch("askdocs.cli.Session"),
-        patch("askdocs.cli.create_api_key", return_value="adk_newkey"),
+        patch("policydesk.cli.load_settings", return_value=cfg),
+        patch("policydesk.cli.make_admin_engine", return_value=admin),
+        patch("policydesk.cli.Session"),
+        patch("policydesk.cli.create_api_key", return_value="pdk_newkey"),
     ):
         main(["create-key", "--name", "cli-test"])
 
     doc_file = tmp_path / "sample.md"
     doc_file.write_text("# Sample\nContent", encoding="utf-8")
     with (
-        patch("askdocs.cli.load_settings", return_value=cfg),
-        patch("askdocs.cli.make_engines", return_value=mock_engines),
-        patch("askdocs.cli.Session"),
+        patch("policydesk.cli.load_settings", return_value=cfg),
+        patch("policydesk.cli.make_engines", return_value=mock_engines),
+        patch("policydesk.cli.Session"),
         patch(
-            "askdocs.cli.ingest_document",
+            "policydesk.cli.ingest_document",
             return_value=IngestResult(
                 source_id="sample", status="created", fixed_chunks=1, section_chunks=1
             ),
@@ -257,9 +257,9 @@ def test_bootstrap_helpers_and_cli_subcommands(tmp_path: Path) -> None:
         main(["ingest", str(doc_file)])
 
     with (
-        patch("askdocs.cli.load_settings", return_value=cfg),
-        patch("askdocs.cli.make_engines", return_value=mock_engines),
-        patch("askdocs.cli.uvicorn.run") as mock_uvicorn,
+        patch("policydesk.cli.load_settings", return_value=cfg),
+        patch("policydesk.cli.make_engines", return_value=mock_engines),
+        patch("policydesk.cli.uvicorn.run") as mock_uvicorn,
     ):
         main(["serve"])
     mock_uvicorn.assert_called_once()
@@ -291,7 +291,7 @@ def test_cli_ingest_rejects_file_name_that_is_not_a_valid_source_id(tmp_path: Pa
     doc_file = tmp_path / ("x" * 140 + ".md")
     doc_file.write_text("# Long\nContent", encoding="utf-8")
     with (
-        patch("askdocs.cli.load_settings", return_value=make_test_settings()),
+        patch("policydesk.cli.load_settings", return_value=make_test_settings()),
         pytest.raises(SystemExit, match="invalid source id"),
     ):
         main(["ingest", str(doc_file)])
