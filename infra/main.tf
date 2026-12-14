@@ -27,13 +27,13 @@ provider "azuread" {}
 data "azuread_client_config" "current" {}
 
 resource "azurerm_resource_group" "main" {
-  name     = "rg-swanvik-policy-desk"
+  name     = "rg-policydesk-rag"
   location = var.location
   tags     = var.tags
 }
 
 resource "azurerm_log_analytics_workspace" "main" {
-  name                = "log-swanvik-policy-desk"
+  name                = "log-policydesk-rag"
   location            = azurerm_resource_group.main.location
   resource_group_name = azurerm_resource_group.main.name
   sku                 = "PerGB2018"
@@ -43,7 +43,7 @@ resource "azurerm_log_analytics_workspace" "main" {
 }
 
 resource "azurerm_container_app_environment" "main" {
-  name                       = "cae-swanvik-policy-desk"
+  name                       = "cae-policydesk-rag"
   location                   = azurerm_resource_group.main.location
   resource_group_name        = azurerm_resource_group.main.name
   log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
@@ -73,7 +73,7 @@ resource "random_password" "db_write" {
 # Postgres + pgvector runs as a sidecar on EmptyDir to keep idle cost near zero.
 # On cold start, the app container runs `policydesk bootstrap` before serving traffic.
 resource "azurerm_container_app" "app" {
-  name                         = "ca-swanvik-policy-desk"
+  name                         = "ca-policydesk-rag"
   container_app_environment_id = azurerm_container_app_environment.main.id
   resource_group_name          = azurerm_resource_group.main.name
   revision_mode                = "Single"
@@ -241,7 +241,7 @@ resource "azurerm_container_app" "app" {
 }
 
 resource "azuread_application" "deploy" {
-  display_name = "sp-swanvik-policy-desk-deploy"
+  display_name = "sp-policydesk-rag-deploy"
   owners       = [data.azuread_client_config.current.object_id]
   tags         = [for k, v in var.tags : "${k}:${v}"]
 }

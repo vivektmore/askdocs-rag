@@ -1,5 +1,5 @@
 [project]
-name = "swanvik-policy-desk"
+name = "policydesk-rag"
 version = "0.2.0"
 description = "Document Q&A service with citations, explicit refusal, hybrid pgvector retrieval, and Ragas evaluation."
 readme = "README.md"
