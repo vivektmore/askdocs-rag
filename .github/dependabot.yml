@@ -4,6 +4,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # The SDK must match the self-hosted Langfuse v2 server in compose; v3+ needs a v3 server
+      # and a tracing.py rewrite, so major upgrades are a deliberate change, not a bump.
+      - dependency-name: "langfuse"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
