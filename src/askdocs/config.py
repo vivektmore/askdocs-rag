@@ -23,8 +23,11 @@ class Settings(BaseSettings):
     max_upload_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)
 
     retrieval_top_k: int = Field(default=5, ge=1, le=20)
-    min_vector_similarity: float = Field(default=0.35, ge=0.0, le=1.0)
-    min_hybrid_vector_floor: float = Field(default=0.25, ge=0.0, le=1.0)
+    # Tuned for Azure OpenAI text-embedding-3-small on the bundled corpus (2026-12-14):
+    # off-topic questions top out at 0.23 and the lowest answerable question scores 0.38.
+    # The hybrid floor sits above 0.23 so a stray keyword match can't pass an off-topic query.
+    min_vector_similarity: float = Field(default=0.30, ge=0.0, le=1.0)
+    min_hybrid_vector_floor: float = Field(default=0.28, ge=0.0, le=1.0)
     rrf_k: int = Field(default=60, ge=1, le=200)
 
     database_url_read: SecretStr = Field(
