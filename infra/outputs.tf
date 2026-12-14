@@ -1,6 +1,6 @@
 output "app_url" {
   value       = "https://${azurerm_container_app.app.ingress[0].fqdn}"
-  description = "Public HTTPS URL of the AskDocs Container App."
+  description = "Public HTTPS URL of the Swanvik Policy Desk Container App."
 }
 
 output "azure_client_id" {

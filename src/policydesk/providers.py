@@ -19,9 +19,9 @@ from tenacity import (
     wait_exponential,
 )
 
-from askdocs.config import Settings
-from askdocs.errors import ProviderError
-from askdocs.models import RawLLMAnswer
+from policydesk.config import Settings
+from policydesk.errors import ProviderError
+from policydesk.models import RawLLMAnswer
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 EMBED_BATCH_SIZE = 64

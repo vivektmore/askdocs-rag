@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import SecretStr
 
-from askdocs.eval_runner import (
+from policydesk.eval_runner import (
     EvalItem,
     RagasRow,
     RagasScores,
@@ -16,10 +16,10 @@ from askdocs.eval_runner import (
     evaluate_strategy,
     make_ragas_scorer,
 )
-from askdocs.models import ChunkingMode, RawLLMAnswer, Strategy
-from askdocs.providers import EmbedResult, LLMResult
-from askdocs.scoring import RetrievedChunk
-from askdocs.tracing import Tracer
+from policydesk.models import ChunkingMode, RawLLMAnswer, Strategy
+from policydesk.providers import EmbedResult, LLMResult
+from policydesk.scoring import RetrievedChunk
+from policydesk.tracing import Tracer
 from tests.conftest import make_test_settings
 
 _FULL_TEXT = "Quiet hours run from 10 PM to 7 AM every day. " * 20
@@ -163,7 +163,7 @@ def test_ragas_scorer_wires_async_clients_end_to_end() -> None:
     settings = make_test_settings(provider="ollama", embedding_dimensions=768)
     with (
         patch("openai.AsyncOpenAI", StubbedAsyncOpenAI),
-        patch("askdocs.eval_runner._score_rows", fake_score_rows),
+        patch("policydesk.eval_runner._score_rows", fake_score_rows),
     ):
         scorer = make_ragas_scorer(settings)
         scorer([RagasRow("q", "a", ["ctx"], "ref")])
@@ -187,7 +187,7 @@ def test_ragas_scorer_uses_configured_azure_deployment() -> None:
 
     with (
         patch("ragas.llms.llm_factory", wraps=__import__("ragas.llms").llms.llm_factory) as llm_f,
-        patch("askdocs.eval_runner._score_rows", fake_score_rows),
+        patch("policydesk.eval_runner._score_rows", fake_score_rows),
     ):
         make_ragas_scorer(settings)([RagasRow("q", "a", ["ctx"], "ref")])
     assert llm_f.call_args.args[0] == settings.azure_openai_chat_deployment

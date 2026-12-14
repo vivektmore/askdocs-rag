@@ -13,14 +13,14 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from askdocs.config import Settings
-from askdocs.models import Strategy
-from askdocs.providers import Embedder, LLMProvider
-from askdocs.rag import make_retrieve, run_rag
-from askdocs.retrieval import Retriever
-from askdocs.tracing import Tracer
+from policydesk.config import Settings
+from policydesk.models import Strategy
+from policydesk.providers import Embedder, LLMProvider
+from policydesk.rag import make_retrieve, run_rag
+from policydesk.retrieval import Retriever
+from policydesk.tracing import Tracer
 
-logger = logging.getLogger("askdocs.eval")
+logger = logging.getLogger("policydesk.eval")
 
 
 @dataclass(frozen=True)

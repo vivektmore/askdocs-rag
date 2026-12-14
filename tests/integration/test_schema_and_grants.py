@@ -9,16 +9,16 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
-from askdocs.auth import create_api_key, verify_api_key
-from askdocs.bootstrap import verify_embedding_dimensions
-from askdocs.config import Settings
-from askdocs.db import Engines
-from askdocs.ingest import delete_document, ingest_directory, ingest_document, list_documents
-from askdocs.models import ChunkingMode, Strategy
-from askdocs.providers import FakeEmbedder, FakeLLMProvider
-from askdocs.rag import answer_question
-from askdocs.retrieval import HybridRRFRetriever, VectorRetriever
-from askdocs.tracing import Tracer
+from policydesk.auth import create_api_key, verify_api_key
+from policydesk.bootstrap import verify_embedding_dimensions
+from policydesk.config import Settings
+from policydesk.db import Engines
+from policydesk.ingest import delete_document, ingest_directory, ingest_document, list_documents
+from policydesk.models import ChunkingMode, Strategy
+from policydesk.providers import FakeEmbedder, FakeLLMProvider
+from policydesk.rag import answer_question
+from policydesk.retrieval import HybridRRFRetriever, VectorRetriever
+from policydesk.tracing import Tracer
 from tests.conftest import CORPUS_DIR
 
 pytestmark = pytest.mark.postgres

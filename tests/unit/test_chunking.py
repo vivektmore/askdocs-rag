@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from askdocs.chunking import SECTION_MAX_CHARS, chunk_by_section, chunk_fixed
-from askdocs.models import ChunkingMode
+from policydesk.chunking import SECTION_MAX_CHARS, chunk_by_section, chunk_fixed
+from policydesk.models import ChunkingMode
 
 
 def test_chunk_fixed_empty_returns_empty() -> None:

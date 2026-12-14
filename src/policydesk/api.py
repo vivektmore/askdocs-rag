@@ -15,18 +15,18 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from askdocs.auth import RateLimiter, parse_bearer, verify_api_key
-from askdocs.config import Settings
-from askdocs.db import Engines
-from askdocs.errors import (
-    AskDocsError,
+from policydesk.auth import RateLimiter, parse_bearer, verify_api_key
+from policydesk.config import Settings
+from policydesk.db import Engines
+from policydesk.errors import (
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
+    PolicyDeskError,
     ProviderError,
     ValidationError,
 )
-from askdocs.ingest import (
+from policydesk.ingest import (
     SOURCE_ID_RE,
     delete_document,
     extract_pdf_text,
@@ -34,7 +34,7 @@ from askdocs.ingest import (
     ingest_document,
     list_documents,
 )
-from askdocs.models import (
+from policydesk.models import (
     AskRequest,
     AskResponse,
     ChunkingMode,
@@ -44,17 +44,17 @@ from askdocs.models import (
     QueryOutcome,
     Strategy,
 )
-from askdocs.providers import Embedder, LLMProvider, build_providers
-from askdocs.rag import answer_question, outcome_for, write_query_log
-from askdocs.retrieval import retriever_for
-from askdocs.scoring import RetrievedChunk
-from askdocs.tracing import Tracer
+from policydesk.providers import Embedder, LLMProvider, build_providers
+from policydesk.rag import answer_question, outcome_for, write_query_log
+from policydesk.retrieval import retriever_for
+from policydesk.scoring import RetrievedChunk
+from policydesk.tracing import Tracer
 
-logger = logging.getLogger("askdocs.api")
+logger = logging.getLogger("policydesk.api")
 _STATIC_HTML = Path(__file__).resolve().parent / "static" / "index.html"
 
 
-def _status_for(exc: AskDocsError) -> int:
+def _status_for(exc: PolicyDeskError) -> int:
     if isinstance(exc, NotFoundError):
         return 404
     if isinstance(exc, ValidationError):
@@ -196,16 +196,14 @@ def build_app(
         yield
         active_tracer.shutdown()
 
-    app = FastAPI(
-        title="AskDocs RAG — Swanvik Property Management", version="0.1.0", lifespan=_lifespan
-    )
+    app = FastAPI(title="Swanvik Policy Desk", version="0.2.0", lifespan=_lifespan)
     # Hard cap on every request body: the largest legitimate one is an upload plus form overhead.
     app.add_middleware(
         BodySizeLimitMiddleware, max_bytes=settings.max_upload_bytes + _MULTIPART_OVERHEAD_BYTES
     )
 
-    @app.exception_handler(AskDocsError)
-    async def _domain_error_handler(_: Request, exc: AskDocsError) -> JSONResponse:
+    @app.exception_handler(PolicyDeskError)
+    async def _domain_error_handler(_: Request, exc: PolicyDeskError) -> JSONResponse:
         status = _status_for(exc)
         headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
         body: dict[str, str] = {"error": str(exc)}

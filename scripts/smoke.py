@@ -23,7 +23,7 @@ def wait_for_health(base_url: str, timeout_s: int) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Smoke-test a running AskDocs RAG deployment.")
+    parser = argparse.ArgumentParser(description="Smoke-test a running Policy Desk deployment.")
     parser.add_argument("--url", required=True, help="Base URL, e.g. http://localhost:8000")
     parser.add_argument("--timeout", type=int, default=60, help="Seconds to wait for /health")
     args = parser.parse_args()

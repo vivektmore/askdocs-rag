@@ -2,9 +2,9 @@ services:
   postgres:
     image: pgvector/pgvector:0.8.0-pg16
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-askdocs}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-askdocs}
-      POSTGRES_DB: ${POSTGRES_DB:-askdocs}
+      POSTGRES_USER: ${POSTGRES_USER:-policydesk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-policydesk}
+      POSTGRES_DB: ${POSTGRES_DB:-policydesk}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -15,8 +15,8 @@ services:
 
   migrate:
     build: .
-    image: askdocs-rag:local
-    command: askdocs bootstrap
+    image: swanvik-policy-desk:local
+    command: policydesk bootstrap
     env_file: .env
     environment: &app-env
       # Shell values win over .env here, so `PROVIDER=ollama EMBEDDING_DIMENSIONS=768
@@ -26,9 +26,9 @@ services:
       # Inside the network the local Langfuse is reached by service name, not localhost.
       # Set COMPOSE_LANGFUSE_HOST to send traces to another Langfuse instead.
       LANGFUSE_HOST: ${COMPOSE_LANGFUSE_HOST:-http://langfuse:3000}
-      DATABASE_URL_ADMIN: postgresql+psycopg://${POSTGRES_USER:-askdocs}:${POSTGRES_PASSWORD:-askdocs}@postgres:5432/${POSTGRES_DB:-askdocs}
-      DATABASE_URL_READ: postgresql+psycopg://askdocs_app_read:${POSTGRES_READ_PASSWORD:-local-read-pw}@postgres:5432/${POSTGRES_DB:-askdocs}
-      DATABASE_URL_WRITE: postgresql+psycopg://askdocs_app_write:${POSTGRES_WRITE_PASSWORD:-local-write-pw}@postgres:5432/${POSTGRES_DB:-askdocs}
+      DATABASE_URL_ADMIN: postgresql+psycopg://${POSTGRES_USER:-policydesk}:${POSTGRES_PASSWORD:-policydesk}@postgres:5432/${POSTGRES_DB:-policydesk}
+      DATABASE_URL_READ: postgresql+psycopg://policydesk_app_read:${POSTGRES_READ_PASSWORD:-local-read-pw}@postgres:5432/${POSTGRES_DB:-policydesk}
+      DATABASE_URL_WRITE: postgresql+psycopg://policydesk_app_write:${POSTGRES_WRITE_PASSWORD:-local-write-pw}@postgres:5432/${POSTGRES_DB:-policydesk}
     depends_on:
       postgres:
         condition: service_healthy
@@ -38,7 +38,7 @@ services:
         required: false
 
   app:
-    image: askdocs-rag:local
+    image: swanvik-policy-desk:local
     env_file: .env
     environment:
       <<: *app-env
@@ -92,9 +92,9 @@ services:
         || psql -c "CREATE DATABASE langfuse"
     environment:
       PGHOST: postgres
-      PGUSER: ${POSTGRES_USER:-askdocs}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-askdocs}
-      PGDATABASE: ${POSTGRES_DB:-askdocs}
+      PGUSER: ${POSTGRES_USER:-policydesk}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-policydesk}
+      PGDATABASE: ${POSTGRES_DB:-policydesk}
     depends_on:
       postgres:
         condition: service_healthy
@@ -106,7 +106,7 @@ services:
       langfuse-db:
         condition: service_completed_successfully
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-askdocs}:${POSTGRES_PASSWORD:-askdocs}@postgres:5432/langfuse
+      DATABASE_URL: postgresql://${POSTGRES_USER:-policydesk}:${POSTGRES_PASSWORD:-policydesk}@postgres:5432/langfuse
       NEXTAUTH_SECRET: local-dev-nextauth-secret-not-for-prod
       SALT: local-dev-salt-not-for-prod
       NEXTAUTH_URL: http://localhost:3000

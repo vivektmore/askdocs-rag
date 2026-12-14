@@ -9,14 +9,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pypdf import PdfWriter
 
-from askdocs.config import Settings
-from askdocs.errors import ValidationError
-from askdocs.ingest import extract_pdf_text, extract_title, sha256_text
-from askdocs.models import RawLLMAnswer, Strategy
-from askdocs.providers import FakeEmbedder, FakeLLMProvider, LLMResult
-from askdocs.rag import answer_question, build_user_prompt
-from askdocs.scoring import REFUSAL_MESSAGE, RetrievedChunk
-from askdocs.tracing import Tracer
+from policydesk.config import Settings
+from policydesk.errors import ValidationError
+from policydesk.ingest import extract_pdf_text, extract_title, sha256_text
+from policydesk.models import RawLLMAnswer, Strategy
+from policydesk.providers import FakeEmbedder, FakeLLMProvider, LLMResult
+from policydesk.rag import answer_question, build_user_prompt
+from policydesk.scoring import REFUSAL_MESSAGE, RetrievedChunk
+from policydesk.tracing import Tracer
 from tests.conftest import InMemoryCorpusRetriever
 
 
@@ -43,7 +43,7 @@ def test_ingest_helpers_title_hash_and_pdf() -> None:
     fake_reader = MagicMock()
     fake_reader.pages = [fake_page]
     fake_reader.is_encrypted = False
-    with patch("askdocs.ingest.PdfReader", return_value=fake_reader):
+    with patch("policydesk.ingest.PdfReader", return_value=fake_reader):
         assert extract_pdf_text(b"%PDF-1.4") == "## Page 1\n\nLease terms: 12 months."
 
 
@@ -88,7 +88,7 @@ def test_pdf_page_extraction_failure_is_a_validation_error() -> None:
     fake_reader.is_encrypted = False
     fake_reader.pages = [bad_page]
     with (
-        patch("askdocs.ingest.PdfReader", return_value=fake_reader),
+        patch("policydesk.ingest.PdfReader", return_value=fake_reader),
         pytest.raises(ValidationError, match="could not be read"),
     ):
         extract_pdf_text(b"%PDF-1.4")

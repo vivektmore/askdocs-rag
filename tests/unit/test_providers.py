@@ -10,8 +10,8 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from askdocs.errors import ProviderError
-from askdocs.providers import (
+from policydesk.errors import ProviderError
+from policydesk.providers import (
     AzureOpenAIEmbedder,
     AzureOpenAILLM,
     FakeEmbedder,
@@ -102,7 +102,7 @@ def test_azure_providers_success_and_errors() -> None:
         "data": [{"index": 1, "embedding": [0.2, 0.3]}, {"index": 0, "embedding": [0.1, 0.4]}],
         "usage": {"total_tokens": 12},
     }
-    with patch("askdocs.providers.httpx.post", return_value=_mock_response(200, emb_payload)):
+    with patch("policydesk.providers.httpx.post", return_value=_mock_response(200, emb_payload)):
         out = embedder.embed(["a", "b"])
     assert out.vectors == [[0.1, 0.4], [0.2, 0.3]]
     assert out.tokens_used == 12
@@ -120,7 +120,7 @@ def test_azure_providers_success_and_errors() -> None:
         ],
         "usage": {"prompt_tokens": 50, "completion_tokens": 15},
     }
-    with patch("askdocs.providers.httpx.post", return_value=_mock_response(200, chat_payload)):
+    with patch("policydesk.providers.httpx.post", return_value=_mock_response(200, chat_payload)):
         ans = llm.generate("sys", "user")
     assert ans.parsed.answer == "Due on 1st."
     assert ans.parsed.cited_chunk_ids == [1]
@@ -129,7 +129,9 @@ def test_azure_providers_success_and_errors() -> None:
 
     # Permanent 400 error raises ProviderError
     with (
-        patch("askdocs.providers.httpx.post", return_value=_mock_response(400, {"error": "bad"})),
+        patch(
+            "policydesk.providers.httpx.post", return_value=_mock_response(400, {"error": "bad"})
+        ),
         pytest.raises(ProviderError, match="status 400"),
     ):
         llm.generate("sys", "user")
@@ -137,7 +139,7 @@ def test_azure_providers_success_and_errors() -> None:
     # Malformed JSON inside content raises ProviderError
     bad_chat = {"choices": [{"message": {"content": "not json"}}], "usage": {}}
     with (
-        patch("askdocs.providers.httpx.post", return_value=_mock_response(200, bad_chat)),
+        patch("policydesk.providers.httpx.post", return_value=_mock_response(200, bad_chat)),
         pytest.raises(ProviderError, match="invalid JSON"),
     ):
         llm.generate("sys", "user")
@@ -149,7 +151,7 @@ def test_ollama_providers_success_and_errors() -> None:
     llm = OllamaLLM(cfg)
 
     with patch(
-        "askdocs.providers.httpx.post",
+        "policydesk.providers.httpx.post",
         return_value=_mock_response(200, {"embeddings": [[0.5, 0.5]]}),
     ):
         res = embedder.embed(["hello"])
@@ -160,14 +162,14 @@ def test_ollama_providers_success_and_errors() -> None:
         "prompt_eval_count": 30,
         "eval_count": 10,
     }
-    with patch("askdocs.providers.httpx.post", return_value=_mock_response(200, chat_payload)):
+    with patch("policydesk.providers.httpx.post", return_value=_mock_response(200, chat_payload)):
         out = llm.generate("sys", "user")
     assert out.parsed.cited_chunk_ids == [2]
     assert out.tokens_in == 30
     assert out.tokens_out == 10
 
     with (
-        patch("askdocs.providers.httpx.post", side_effect=httpx.ConnectError("down")),
+        patch("policydesk.providers.httpx.post", side_effect=httpx.ConnectError("down")),
         pytest.raises(ProviderError, match="provider unavailable"),
     ):
         embedder.embed(["hello"])
@@ -190,7 +192,7 @@ def test_azure_embed_batches_requests() -> None:
         data = [{"index": i, "embedding": [float(texts.index(t))]} for i, t in enumerate(batch)]
         return _mock_response(200, {"data": data, "usage": {"total_tokens": len(batch)}})
 
-    with patch("askdocs.providers.httpx.post", side_effect=fake_post) as post:
+    with patch("policydesk.providers.httpx.post", side_effect=fake_post) as post:
         out = AzureOpenAIEmbedder(_azure_cfg()).embed(texts)
     assert post.call_count == 3
     assert [len(c.kwargs["json"]["input"]) for c in post.call_args_list] == [64, 64, 2]
@@ -204,7 +206,7 @@ def test_ollama_embed_batches_requests() -> None:
     def fake_post(url: str, json: dict[str, Any], **_: Any) -> MagicMock:
         return _mock_response(200, {"embeddings": [[1.0] for _ in json["input"]]})
 
-    with patch("askdocs.providers.httpx.post", side_effect=fake_post) as post:
+    with patch("policydesk.providers.httpx.post", side_effect=fake_post) as post:
         out = OllamaEmbedder(make_test_settings(provider="ollama")).embed(texts)
     assert post.call_count == 2
     assert len(out.vectors) == 65
@@ -215,27 +217,29 @@ def test_malformed_provider_responses_raise_provider_error() -> None:
     not_json.status_code = 200
     not_json.json.side_effect = ValueError("no json")
     with (
-        patch("askdocs.providers.httpx.post", return_value=not_json),
+        patch("policydesk.providers.httpx.post", return_value=not_json),
         pytest.raises(ProviderError),
     ):
         AzureOpenAILLM(_azure_cfg()).generate("s", "u")
 
     with (
-        patch("askdocs.providers.httpx.post", return_value=_mock_response(200, {"choices": [{}]})),
+        patch(
+            "policydesk.providers.httpx.post", return_value=_mock_response(200, {"choices": [{}]})
+        ),
         pytest.raises(ProviderError),
     ):
         AzureOpenAILLM(_azure_cfg()).generate("s", "u")
 
     bad_embed = {"data": [{"index": 0}]}
     with (
-        patch("askdocs.providers.httpx.post", return_value=_mock_response(200, bad_embed)),
+        patch("policydesk.providers.httpx.post", return_value=_mock_response(200, bad_embed)),
         pytest.raises(ProviderError),
     ):
         AzureOpenAIEmbedder(_azure_cfg()).embed(["a"])
 
     with (
         patch(
-            "askdocs.providers.httpx.post",
+            "policydesk.providers.httpx.post",
             return_value=_mock_response(200, {"embeddings": [1]}),
         ),
         pytest.raises(ProviderError),
@@ -244,13 +248,13 @@ def test_malformed_provider_responses_raise_provider_error() -> None:
 
 
 def test_post_json_stops_retrying_when_the_time_budget_runs_out() -> None:
-    from askdocs.providers import _post_json
+    from policydesk.providers import _post_json
 
     # Scripted app clock: start, then 5 s and 11 s elapsed at the 2nd and 3rd attempts.
     clock = iter([0.0, 0.0, 5.0, 11.0])
     with (
-        patch("askdocs.providers._clock", side_effect=lambda: next(clock, 11.0)),
-        patch("askdocs.providers.httpx.post", side_effect=httpx.ConnectError("down")) as post,
+        patch("policydesk.providers._clock", side_effect=lambda: next(clock, 11.0)),
+        patch("policydesk.providers.httpx.post", side_effect=httpx.ConnectError("down")) as post,
         patch("tenacity.nap.time.sleep"),
         pytest.raises(ProviderError, match="budget exhausted") as err,
     ):

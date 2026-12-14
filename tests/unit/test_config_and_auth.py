@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from askdocs.auth import RateLimiter, generate_key, hash_key, parse_bearer
-from askdocs.config import Settings
+from policydesk.auth import RateLimiter, generate_key, hash_key, parse_bearer
+from policydesk.config import Settings
 from tests.conftest import make_test_settings
 
 
@@ -40,7 +40,7 @@ def test_settings_defaults() -> None:
 
 def test_api_key_helpers() -> None:
     key = generate_key()
-    assert key.startswith("adk_")
+    assert key.startswith("pdk_")
     assert len(hash_key(key)) == 64
     assert hash_key(key) == hash_key(key)
 

@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from askdocs.models import ChunkingMode
+from policydesk.models import ChunkingMode
 
 _HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
 SECTION_MAX_CHARS = 255  # width of chunks.section

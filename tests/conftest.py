@@ -14,14 +14,14 @@ from pydantic import SecretStr
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
-from askdocs.bootstrap import ensure_login_roles, migrate, verify_embedding_dimensions
-from askdocs.chunking import chunk_by_section, chunk_fixed
-from askdocs.config import Settings
-from askdocs.db import Engines, make_admin_engine, make_engines
-from askdocs.ingest import extract_title
-from askdocs.models import ChunkingMode, Strategy
-from askdocs.providers import FakeEmbedder
-from askdocs.scoring import RetrievedChunk, rrf_merge
+from policydesk.bootstrap import ensure_login_roles, migrate, verify_embedding_dimensions
+from policydesk.chunking import chunk_by_section, chunk_fixed
+from policydesk.config import Settings
+from policydesk.db import Engines, make_admin_engine, make_engines
+from policydesk.ingest import extract_title
+from policydesk.models import ChunkingMode, Strategy
+from policydesk.providers import FakeEmbedder
+from policydesk.scoring import RetrievedChunk, rrf_merge
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CORPUS_DIR = REPO_ROOT / "data" / "corpus"
@@ -35,9 +35,9 @@ def make_test_settings(**overrides: Any) -> Settings:
     defaults: dict[str, Any] = {
         "provider": "fake",
         "embedding_dimensions": 256,
-        "database_url_read": "postgresql+psycopg://r:p@localhost:5432/askdocs",
-        "database_url_write": "postgresql+psycopg://w:p@localhost:5432/askdocs",
-        "database_url_admin": "postgresql+psycopg://a:p@localhost:5432/askdocs",
+        "database_url_read": "postgresql+psycopg://r:p@localhost:5432/policydesk",
+        "database_url_write": "postgresql+psycopg://w:p@localhost:5432/policydesk",
+        "database_url_admin": "postgresql+psycopg://a:p@localhost:5432/policydesk",
         "bootstrap_api_key": SecretStr("test-bootstrap-key"),
         "retrieval_top_k": 5,
         "min_vector_similarity": 0.22,
@@ -171,8 +171,8 @@ def pg_container_settings() -> Iterator[tuple[Settings, Engine, Engines]]:
         port = pg.get_exposed_port(5432)
         db = pg.dbname
         admin_url = f"postgresql+psycopg://{pg.username}:{pg.password}@{host}:{port}/{db}"
-        read_url = f"postgresql+psycopg://askdocs_app_read:readpass@{host}:{port}/{db}"
-        write_url = f"postgresql+psycopg://askdocs_app_write:writepass@{host}:{port}/{db}"
+        read_url = f"postgresql+psycopg://policydesk_app_read:readpass@{host}:{port}/{db}"
+        write_url = f"postgresql+psycopg://policydesk_app_write:writepass@{host}:{port}/{db}"
 
         cfg = make_test_settings(
             embedding_dimensions=64,

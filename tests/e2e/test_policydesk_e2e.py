@@ -9,8 +9,8 @@ import pytest
 
 pytestmark = pytest.mark.e2e
 
-BASE_URL = os.environ.get("ASKDOCS_URL", "http://127.0.0.1:8000")
-API_KEY = os.environ.get("ASKDOCS_API_KEY", "")
+BASE_URL = os.environ.get("POLICYDESK_URL", "http://127.0.0.1:8000")
+API_KEY = os.environ.get("POLICYDESK_API_KEY", "")
 
 
 def test_live_stack_health_documents_and_ask() -> None:
@@ -45,7 +45,7 @@ def test_live_stack_health_documents_and_ask() -> None:
     assert refused.json()["citations"] == []
 
 
-@pytest.mark.skipif(not API_KEY, reason="ASKDOCS_API_KEY not set")
+@pytest.mark.skipif(not API_KEY, reason="POLICYDESK_API_KEY not set")
 def test_live_stack_authenticated_ingest_and_delete() -> None:
     doc = {
         "source_id": "e2e-bike-storage",

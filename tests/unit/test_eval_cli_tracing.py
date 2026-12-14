@@ -11,15 +11,15 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import SecretStr
 
-from askdocs.cli import JsonFormatter, configure_logging, main
-from askdocs.config import Settings
-from askdocs.eval_runner import (
+from policydesk.cli import JsonFormatter, configure_logging, main
+from policydesk.config import Settings
+from policydesk.eval_runner import (
     StrategySummary,
     format_markdown_table,
     load_eval_dataset,
     save_results,
 )
-from askdocs.tracing import Tracer
+from policydesk.tracing import Tracer
 from tests.conftest import EVAL_DATASET_PATH, make_test_settings
 
 
@@ -123,7 +123,7 @@ def test_json_formatter_and_cli_bootstrap_dispatch(caplog: pytest.LogCaptureFixt
     del caplog
     configure_logging("INFO")
     fmt = JsonFormatter()
-    rec = logging.LogRecord("askdocs.test", logging.INFO, __file__, 1, "hello", (), None)
+    rec = logging.LogRecord("policydesk.test", logging.INFO, __file__, 1, "hello", (), None)
     rec.fields = {"request_id": "abc"}
     payload = json.loads(fmt.format(rec))
     assert payload["message"] == "hello"
@@ -131,8 +131,8 @@ def test_json_formatter_and_cli_bootstrap_dispatch(caplog: pytest.LogCaptureFixt
 
     cfg = make_test_settings()
     with (
-        patch("askdocs.cli.load_settings", return_value=cfg),
-        patch("askdocs.cli.run_bootstrap") as mock_boot,
+        patch("policydesk.cli.load_settings", return_value=cfg),
+        patch("policydesk.cli.run_bootstrap") as mock_boot,
     ):
         main(["bootstrap"])
     mock_boot.assert_called_once()
@@ -141,8 +141,8 @@ def test_json_formatter_and_cli_bootstrap_dispatch(caplog: pytest.LogCaptureFixt
 def test_app_shutdown_flushes_tracer() -> None:
     from fastapi.testclient import TestClient
 
-    from askdocs.api import build_app
-    from askdocs.db import Engines
+    from policydesk.api import build_app
+    from policydesk.db import Engines
 
     tracer = MagicMock()
     app = build_app(

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from askdocs.models import RawLLMAnswer, Strategy
-from askdocs.scoring import (
+from policydesk.models import RawLLMAnswer, Strategy
+from policydesk.scoring import (
     REFUSAL_MESSAGE,
     RetrievedChunk,
     estimate_cost_usd,

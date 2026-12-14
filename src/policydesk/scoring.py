@@ -4,7 +4,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from askdocs.models import Citation, RawLLMAnswer, Strategy
+from policydesk.models import Citation, RawLLMAnswer, Strategy
 
 REFUSAL_MESSAGE = (
     "I don't have enough information in the Swanvik Property Management documents to answer that."

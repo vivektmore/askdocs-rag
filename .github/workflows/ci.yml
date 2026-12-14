@@ -48,8 +48,8 @@ jobs:
 
       - name: End-to-end test
         env:
-          ASKDOCS_URL: http://localhost:8000
-          ASKDOCS_API_KEY: adk_local_development_key_not_secret
+          POLICYDESK_URL: http://localhost:8000
+          POLICYDESK_API_KEY: pdk_local_development_key_not_secret
         run: uv run pytest -m e2e tests/e2e -v --no-cov
 
       - name: Show stack logs on failure

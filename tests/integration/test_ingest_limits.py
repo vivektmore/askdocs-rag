@@ -8,11 +8,11 @@ import pytest
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from askdocs.chunking import SECTION_MAX_CHARS
-from askdocs.config import Settings
-from askdocs.db import Engines
-from askdocs.ingest import delete_document, ingest_document, list_documents
-from askdocs.providers import FakeEmbedder
+from policydesk.chunking import SECTION_MAX_CHARS
+from policydesk.config import Settings
+from policydesk.db import Engines
+from policydesk.ingest import delete_document, ingest_document, list_documents
+from policydesk.providers import FakeEmbedder
 
 pytestmark = pytest.mark.postgres
 

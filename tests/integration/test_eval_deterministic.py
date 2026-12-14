@@ -10,15 +10,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from askdocs.api import build_app
-from askdocs.config import Settings
-from askdocs.db import Engines, QueryLog
-from askdocs.errors import ProviderError
-from askdocs.eval_runner import evaluate_strategy, load_eval_dataset
-from askdocs.ingest import delete_document, ingest_directory
-from askdocs.models import QueryOutcome, Strategy
-from askdocs.providers import EmbedResult, FakeEmbedder, FakeLLMProvider
-from askdocs.tracing import Tracer
+from policydesk.api import build_app
+from policydesk.config import Settings
+from policydesk.db import Engines, QueryLog
+from policydesk.errors import ProviderError
+from policydesk.eval_runner import evaluate_strategy, load_eval_dataset
+from policydesk.ingest import delete_document, ingest_directory
+from policydesk.models import QueryOutcome, Strategy
+from policydesk.providers import EmbedResult, FakeEmbedder, FakeLLMProvider
+from policydesk.tracing import Tracer
 from tests.conftest import CORPUS_DIR, EVAL_DATASET_PATH
 
 pytestmark = pytest.mark.postgres

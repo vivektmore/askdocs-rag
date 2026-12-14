@@ -32,12 +32,12 @@ class Settings(BaseSettings):
 
     database_url_read: SecretStr = Field(
         default=SecretStr(
-            "postgresql+psycopg://askdocs_app_read:local-read-pw@localhost:5432/askdocs"
+            "postgresql+psycopg://policydesk_app_read:local-read-pw@localhost:5432/policydesk"
         )
     )
     database_url_write: SecretStr = Field(
         default=SecretStr(
-            "postgresql+psycopg://askdocs_app_write:local-write-pw@localhost:5432/askdocs"
+            "postgresql+psycopg://policydesk_app_write:local-write-pw@localhost:5432/policydesk"
         )
     )
     database_url_admin: SecretStr | None = None

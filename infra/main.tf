@@ -27,13 +27,13 @@ provider "azuread" {}
 data "azuread_client_config" "current" {}
 
 resource "azurerm_resource_group" "main" {
-  name     = "rg-askdocs-rag"
+  name     = "rg-swanvik-policy-desk"
   location = var.location
   tags     = var.tags
 }
 
 resource "azurerm_log_analytics_workspace" "main" {
-  name                = "log-askdocs-rag"
+  name                = "log-swanvik-policy-desk"
   location            = azurerm_resource_group.main.location
   resource_group_name = azurerm_resource_group.main.name
   sku                 = "PerGB2018"
@@ -43,7 +43,7 @@ resource "azurerm_log_analytics_workspace" "main" {
 }
 
 resource "azurerm_container_app_environment" "main" {
-  name                       = "cae-askdocs-rag"
+  name                       = "cae-swanvik-policy-desk"
   location                   = azurerm_resource_group.main.location
   resource_group_name        = azurerm_resource_group.main.name
   log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
@@ -71,9 +71,9 @@ resource "random_password" "db_write" {
 }
 
 # Postgres + pgvector runs as a sidecar on EmptyDir to keep idle cost near zero.
-# On cold start, the app container runs `askdocs bootstrap` before serving traffic.
+# On cold start, the app container runs `policydesk bootstrap` before serving traffic.
 resource "azurerm_container_app" "app" {
-  name                         = "ca-askdocs-rag"
+  name                         = "ca-swanvik-policy-desk"
   container_app_environment_id = azurerm_container_app_environment.main.id
   resource_group_name          = azurerm_resource_group.main.name
   revision_mode                = "Single"
@@ -82,17 +82,17 @@ resource "azurerm_container_app" "app" {
 
   secret {
     name  = "database-url-admin"
-    value = "postgresql+psycopg://askdocs:${random_password.db_admin.result}@localhost:5432/askdocs"
+    value = "postgresql+psycopg://policydesk:${random_password.db_admin.result}@localhost:5432/policydesk"
   }
 
   secret {
     name  = "database-url-read"
-    value = "postgresql+psycopg://askdocs_app_read:${random_password.db_read.result}@localhost:5432/askdocs"
+    value = "postgresql+psycopg://policydesk_app_read:${random_password.db_read.result}@localhost:5432/policydesk"
   }
 
   secret {
     name  = "database-url-write"
-    value = "postgresql+psycopg://askdocs_app_write:${random_password.db_write.result}@localhost:5432/askdocs"
+    value = "postgresql+psycopg://policydesk_app_write:${random_password.db_write.result}@localhost:5432/policydesk"
   }
 
   secret {
@@ -138,11 +138,11 @@ resource "azurerm_container_app" "app" {
 
       env {
         name  = "POSTGRES_USER"
-        value = "askdocs"
+        value = "policydesk"
       }
       env {
         name  = "POSTGRES_DB"
-        value = "askdocs"
+        value = "policydesk"
       }
       env {
         name        = "POSTGRES_PASSWORD"
@@ -164,7 +164,7 @@ resource "azurerm_container_app" "app" {
       image   = var.image
       cpu     = 0.5
       memory  = "1Gi"
-      command = ["sh", "-c", "askdocs bootstrap && exec askdocs serve"]
+      command = ["sh", "-c", "policydesk bootstrap && exec policydesk serve"]
 
       env {
         name  = "HOST"
@@ -241,7 +241,7 @@ resource "azurerm_container_app" "app" {
 }
 
 resource "azuread_application" "deploy" {
-  display_name = "sp-askdocs-rag-deploy"
+  display_name = "sp-swanvik-policy-desk-deploy"
   owners       = [data.azuread_client_config.current.object_id]
   tags         = [for k, v in var.tags : "${k}:${v}"]
 }

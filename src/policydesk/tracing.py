@@ -3,9 +3,9 @@
 import logging
 from typing import Any
 
-from askdocs.config import Settings
+from policydesk.config import Settings
 
-logger = logging.getLogger("askdocs.tracing")
+logger = logging.getLogger("policydesk.tracing")
 
 
 class Tracer:
@@ -67,7 +67,7 @@ class Tracer:
         try:
             trace = self._client.trace(
                 id=request_id,
-                name="askdocs.ask",
+                name="policydesk.ask",
                 input={"question": question_preview, "strategy": strategy},
                 output={"answer": answer_preview, "refused": refused},
                 metadata=fields,

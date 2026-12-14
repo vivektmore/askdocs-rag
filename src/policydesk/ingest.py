@@ -11,11 +11,11 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from askdocs.chunking import chunk_by_section, chunk_fixed, clip_label
-from askdocs.db import Chunk, Document
-from askdocs.errors import ConflictError, NotFoundError, ValidationError
-from askdocs.models import ChunkingMode, DocumentOut, IngestResult
-from askdocs.providers import Embedder
+from policydesk.chunking import chunk_by_section, chunk_fixed, clip_label
+from policydesk.db import Chunk, Document
+from policydesk.errors import ConflictError, NotFoundError, ValidationError
+from policydesk.models import ChunkingMode, DocumentOut, IngestResult
+from policydesk.providers import Embedder
 
 _TITLE_RE = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
 # documents.source_id is VARCHAR(128); one slug rule for the API and the CLI.
