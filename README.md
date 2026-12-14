@@ -65,6 +65,7 @@ Open [http://127.0.0.1:8000](http://127.0.0.1:8000) to ask questions, switch ret
 | Failure mode | Detection | System behavior |
 |---|---|---|
 | Question outside the corpus | Retrieval score below `MIN_VECTOR_SIMILARITY` / `MIN_HYBRID_VECTOR_FLOOR` | Skips LLM call, returns `refused: true`, `citations: []`, `cost_usd: 0.0` |
+| On-topic question the documents don't answer (e.g. "Wi-Fi password for the rooftop lounge") | Passes the gate (it scores like a real question); the model is told to refuse when the sources don't contain the answer | Returns `refused: true`; all 10 such eval questions refused with Azure OpenAI |
 | Model hallucinates or omits citations | Post-generation `verify_citations()` against retrieved chunk IDs; the eval reports the share of cited IDs that were never retrieved | Strips invalid IDs; converts uncited or empty answers to `refused: true` (`ungrounded_answer`) |
 | Prompt injection inside a document | Chunks wrapped in `<source>` data delimiters with an untrusted-data system rule; `<source>` tags inside document text and headings are escaped so a document can't close its block | Instructions inside policy text are treated as data, not commands |
 | Re-ingesting an updated policy doc | `SHA-256` hash of the document's text, stored per `source_id` | Unchanged files are skipped; changed files replace both chunk sets (fixed and section) atomically in one transaction |
@@ -92,6 +93,20 @@ Measured on `2026-12-13` through real Postgres (pgvector + `tsvector`, Testconta
 | `section-hybrid` | 100.0% | 86.7% | 13.3% | 90.0% | 0.0% | 8.9 |
 
 How to read it: **Retrieval Recall@5** counts answerable questions where an expected document is among the 5 retrieved chunks (the corpus has only 8 documents, so this is easy). **Citation Recall** counts answerable questions that were answered with a citation to an expected document, and **False Refusals** counts answerable questions the pipeline refused (relevance gate, model refusal or missing citation). **Invalid Citations** is the share of chunk IDs the model cited that were never retrieved, measured before verification strips them; the `fake` model only cites what it was given, so it is 0% here, and it is the column to watch with a real model. The `fake` embedder is a hashing bag-of-words, so these numbers show the pipeline's behaviour, not real model quality; cost is $0 because nothing calls a paid model. The table is from 1536-dim embeddings with the `.env.example` thresholds (0.20 / 0.10); the CI test runs the same harness at 64 dims and checks floors rather than these exact values.
+
+### With Azure OpenAI (`gpt-4o-mini` + `text-embedding-3-small`, measured `2026-12-14`)
+
+Same 40 questions, same Postgres retrieval, with the real models and the default thresholds (`MIN_VECTOR_SIMILARITY=0.30`, `MIN_HYBRID_VECTOR_FLOOR=0.28`):
+
+| Strategy | Citation Recall | False Refusals | Refusal Accuracy | Invalid Citations | Faithfulness | Answer Relevancy | Context Recall | Median Latency | Avg Cost / Query |
+|---|---|---|---|---|---|---|---|---|---|
+| `fixed-vector` | 100.0% | 0.0% | 100.0% | 0.0% | 0.967 | 0.906 | 1.000 | 6.5 s | $0.00019 |
+| `section-vector` | 100.0% | 0.0% | 100.0% | 0.0% | 0.962 | 0.845 | 1.000 | 6.3 s | $0.00012 |
+| `section-hybrid` | 100.0% | 0.0% | 100.0% | 0.0% | 0.958 | 0.877 | 1.000 | 5.3 s | $0.00013 |
+
+Retrieval Recall@5 is 100% for all three. Ragas scores are means over the 30 answered questions minus the rows the judge couldn't score because it hit the deployment's rate limit (7, 4 and 6 rows). Latency is end to end from a client in India to Azure OpenAI in East US 2, mostly model generation.
+
+How the thresholds were chosen: the gate only sees retrieval scores, so they were tuned on those. With `text-embedding-3-small`, off-topic questions ("capital of France", "reset my iPhone", a prompt-injection attempt) score at most 0.23 cosine similarity against the corpus, and the lowest answerable question scores 0.38, so 0.30 sits in the gap. The 10 unanswerable questions are about Swanvik (Wi-Fi password, penthouse rent, the CEO's salary) and score 0.34–0.63, as high as real questions, so no threshold separates them; the model's refusal rule and citation verification refuse them. The gate's job is to drop clearly off-topic questions before paying for a model call.
 
 To compute LLM-judge Ragas metrics (**Faithfulness**, **Answer Relevancy**, **Context Recall**) and write `evals/latest_results.json`, set `PROVIDER=azure` or `PROVIDER=ollama`; the judge uses that same provider's chat and embedding models. Ragas scores only the answered questions, with the full retrieved chunk texts as context. Rows the judge can't score (bad JSON, `NaN`) are skipped and counted in the table. Set `RAGAS_DO_NOT_TRACK=true` to turn off Ragas usage telemetry.
 
@@ -169,11 +184,12 @@ You need an Azure subscription, an Azure OpenAI resource with chat and embedding
    ```
 3. **Configure GitHub.** Create a `production` environment with the secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (from the Terraform outputs) and `ASKDOCS_APP_URL`. Later tags then build, roll out a new revision and verify `/health` and `/ask` via `scripts/smoke.py`.
 
-Before showing live answers, tune the refusal thresholds for your embedding model (see the next steps below).
+The default refusal thresholds are tuned for Azure OpenAI `text-embedding-3-small` (see [Numbers](#numbers)); re-tune them with `askdocs eval` if you change the embedding model or the corpus.
 
 ## Possible next steps
 
-- Tune `MIN_VECTOR_SIMILARITY` / `MIN_HYBRID_VECTOR_FLOOR` against Azure OpenAI or Ollama embeddings with the eval harness (`.env.example` holds values tuned for the `fake` provider; the code defaults 0.35 / 0.25 used on Azure are untuned starting points), and tighten the hybrid gate so the full-text side can't carry weak matches
+- Tune `MIN_VECTOR_SIMILARITY` / `MIN_HYBRID_VECTOR_FLOOR` for Ollama `nomic-embed-text` (the defaults are tuned for Azure `text-embedding-3-small`), and add off-topic questions to `evals/dataset.json` so the gate's refusals are scored, not only the model's
+- Raise the Azure OpenAI rate limit or lower Ragas concurrency so every answered row gets judged
 - Cross-encoder reranker over top-20 hybrid candidates for higher precision on dense multi-clause policies
 - Multi-turn conversation memory with standalone follow-up query rewriting
 - OCR pipeline for scanned/image-only PDF leases and addenda
