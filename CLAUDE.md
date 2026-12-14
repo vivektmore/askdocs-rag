@@ -28,7 +28,7 @@ Swanvik Property Management is a fictional residential property management compa
   - `ingest.py` Markdown/PDF idempotent ingestion; `auth.py`, `tracing.py`; `db.py`, `models.py`, `config.py`, `errors.py`, `bootstrap.py`
   - `prompts/qa_v1.txt` versioned prompt template; `static/index.html` lightweight UI
 - `data/corpus/` 8 synthetic Swanvik Property Management policy docs; `evals/` 40-question eval dataset
-- `migrations/` Alembic + pgvector schema and role grants; `tests/{unit,integration,e2e}/`; `infra/` Terraform; `docs/{adr,specs,plans}/`
+- `migrations/` Alembic + pgvector schema and role grants; `tests/{unit,integration,e2e}/`; `infra/` Terraform; `docs/adr/`
 
 ## Conventions
 - Pure logic (`chunking.py`, `scoring.py`) takes plain data and does zero I/O.

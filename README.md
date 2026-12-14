@@ -114,9 +114,7 @@ uv run askdocs eval --strategies fixed-vector,section-vector,section-hybrid --ra
 askdocs-rag/
 ├── data/corpus/               # 8 synthetic Swanvik Property Management policy docs
 ├── docs/
-│   ├── adr/                   # 5 Architecture Decision Records
-│   ├── plans/                 # Implementation plan
-│   └── specs/                 # Accepted design specification
+│   └── adr/                   # 5 Architecture Decision Records
 ├── evals/dataset.json         # 40 curated Q&A pairs (30 answerable, 10 unanswerable)
 ├── infra/                     # Terraform for Azure Container Apps (scale to zero)
 ├── migrations/                # Alembic schema + pgvector/tsvector + Postgres roles
@@ -187,4 +185,4 @@ Before showing live answers, tune the refusal thresholds for your embedding mode
 If you're looking for an engineer to build reliable, testable AI systems and backend services:
 
 - LinkedIn: [linkedin.com/in/vivektmore](https://www.linkedin.com/in/vivektmore/)
-- Upwork: [hire me on Upwork](https://www.upwork.com/freelancers/~01415381fb8bfbf8bb)
+- Email: [vivektmore@gmail.com](mailto:vivektmore@gmail.com)
