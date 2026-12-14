@@ -29,6 +29,12 @@ eval = [
 [project.scripts]
 askdocs = "askdocs.cli:main"
 
+[tool.uv]
+# langfuse 2.x caps packaging<25, which blocks the patched virtualenv (needs packaging>=26.3)
+# pulled in by pre-commit. langfuse only uses packaging for version comparison.
+# Drop this when moving to the langfuse v3+ SDK.
+override-dependencies = ["packaging>=26.3"]
+
 [tool.uv.build-backend]
 module-name = "askdocs"
 
