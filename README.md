@@ -187,4 +187,4 @@ Before showing live answers, tune the refusal thresholds for your embedding mode
 If you're looking for an engineer to build reliable, testable AI systems and backend services:
 
 - LinkedIn: [linkedin.com/in/vivektmore](https://www.linkedin.com/in/vivektmore/)
-- Email: [vivektmore@gmail.com](mailto:vivektmore@gmail.com)
+- Upwork: [hire me on Upwork](https://www.upwork.com/freelancers/~01415381fb8bfbf8bb)
