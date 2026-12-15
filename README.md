@@ -8,7 +8,9 @@ Grounded document Q&A over property management policies with exact chunk citatio
 
 *Swanvik Property Management is a fictional residential property management company used as the reference business; all data is synthetic.*
 
-![A tenant asks for the pet deposit and pet rent for two cats and gets "$600 refundable, $70 a month" with a citation that expands to the exact Pet Policy text; then asks for the rooftop lounge Wi-Fi password, which the policies don't contain, and the assistant refuses instead of guessing](docs/media/ask-and-refuse.gif)
+[![A tenant asks for the pet deposit and pet rent for two cats and gets "$600 refundable, $70 a month" with a citation that expands to the exact Pet Policy text; then asks for the rooftop lounge Wi-Fi password, which the policies don't contain, and the assistant refuses instead of guessing](docs/media/ask-and-refuse.gif)](https://youtu.be/glAZVies8Yc)
+
+▶ **[Watch the 2.5-minute walkthrough](https://youtu.be/glAZVies8Yc)**: cited answers and refusals in the live app, then how it works, how accurate it is, and how it runs and deploys.
 
 Recorded against the deployed service on Azure (Azure OpenAI `gpt-4o-mini`, `section-hybrid` retrieval; the two model waits are sped up 3x, and the latency shown in the UI is real). The hosted instance is private, so the recording stands in for a live link.
 
