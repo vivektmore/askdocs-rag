@@ -33,7 +33,14 @@ policydesk = "policydesk.cli:main"
 # langfuse 2.x caps packaging<25, which blocks the patched virtualenv (needs packaging>=26.3)
 # pulled in by pre-commit. langfuse only uses packaging for version comparison.
 # Drop this when moving to the langfuse v3+ SDK.
-override-dependencies = ["packaging>=26.3"]
+#
+# diskcache (pulled in by ragas) unpickles its cache files, which allows code execution for anyone
+# who can write to the cache folder (CVE-2025-69872); 5.6.4 only bumps the version. ragas imports it
+# only when its disk cache is turned on, which we never do, so the marker keeps it uninstalled.
+override-dependencies = [
+    "packaging>=26.3",
+    "diskcache; python_version < '0'",
+]
 
 [tool.uv.build-backend]
 module-name = "policydesk"
