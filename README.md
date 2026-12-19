@@ -200,8 +200,17 @@ The default refusal thresholds are tuned for Azure OpenAI `text-embedding-3-smal
 - Cross-encoder reranker over top-20 hybrid candidates for higher precision on dense multi-clause policies
 - Multi-turn conversation memory with standalone follow-up query rewriting
 - OCR pipeline for scanned/image-only PDF leases and addenda
-- Server-Sent Events (SSE) token streaming in `/ask` and the web UI
-- Document-level RBAC / multi-tenant property isolation
+
+## Production & engineering standards
+
+- **Privacy-safe structured logging:** A shared redaction filter ([`log_setup.py`](src/policydesk/log_setup.py)) scrubs URL query strings, `Authorization` headers, API keys, emails, and phone numbers before log emission, verified by unit tests ([`test_logging.py`](tests/unit/test_logging.py)).
+- **Grounding & prompt-injection defenses:** Escaped `<source>` data delimiters, retrieval relevance floors, post-generation citation verification ([`scoring.py`](src/policydesk/scoring.py)), bounded ASGI upload limits (`413`), and proxy-aware IP rate limiting (`TRUSTED_PROXY_HOPS`) protect the service at runtime without holding database transactions across LLM calls.
+- **Full-stack automated verification & measured evals:** Every pull request runs `ruff`, `mypy --strict`, `pytest` (`>= 80%` branch coverage gate with Testcontainers `pgvector`), 40-question deterministic retrieval/refusal checks, Docker Compose end-to-end tests ([`tests/e2e/`](tests/e2e/)), and `gitleaks` secret scanning ([`ci.yml`](.github/workflows/ci.yml)).
+- **Least-privilege data & CI-gated Azure delivery:** Separate Postgres read/write/admin roles with an append-only `query_log` ([`migrations/`](migrations/)), loopback-only Compose bindings, [`infra/`](infra/) Terraform (scale-to-zero Azure Container Apps), and a CI-gated [`deploy.yml`](.github/workflows/deploy.yml) using SHA-pinned actions, passwordless Azure OIDC, and [`scripts/smoke.py`](scripts/smoke.py).
+
+## Adapting this for your team
+
+This RAG service is built to swap directly onto your internal policies, SOPs, legal/HR handbooks, or customer knowledge base: ingest your Markdown/PDF corpus, re-tune refusal thresholds with `policydesk eval` for your embedding model, connect Azure OpenAI or self-hosted Ollama, add SSO/document-level RBAC if needed, and deploy into your Azure subscription via `infra/`.
 
 ## Hire me
 
