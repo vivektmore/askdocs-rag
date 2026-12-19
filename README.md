@@ -136,7 +136,7 @@ policydesk-rag/
 ├── data/corpus/               # 8 synthetic Swanvik Property Management policy docs
 ├── docs/
 │   ├── adr/                   # 5 Architecture Decision Records
-│   └── media/                 # README demo GIF
+│   └── media/                 # README GIF
 ├── evals/dataset.json         # 40 curated Q&A pairs (30 answerable, 10 unanswerable)
 ├── infra/                     # Terraform for Azure Container Apps (scale to zero)
 ├── migrations/                # Alembic schema + pgvector/tsvector + Postgres roles

@@ -44,7 +44,7 @@ def _vector_search(
     limit: int,
 ) -> list[RetrievedChunk]:
     # The id tiebreak keeps the order deterministic and makes this an exact (sequential) scan;
-    # at demo scale that's fine. Dropping it would let pgvector use the HNSW index, which then
+    # at this corpus size that's fine. Dropping it would let pgvector use the HNSW index, which then
     # needs hnsw.iterative_scan so the chunking_mode filter can't return fewer than ``limit``.
     distance = Chunk.embedding.cosine_distance(query_vector)
     similarity = (1.0 - distance).label("vector_score")

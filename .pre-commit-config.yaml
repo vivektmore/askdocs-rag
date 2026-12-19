@@ -6,6 +6,12 @@ repos:
       - id: trailing-whitespace
   - repo: local
     hooks:
+      - id: banned-words
+        name: banned words in committed files
+        language: pygrep
+        entry: '\b(demo|demos|portfolio|sample project|freelance|freelancing)\b'
+        args: [--ignore-case]
+        exclude: '(^|/)CLAUDE\.md$|^\.pre-commit-config\.yaml$|\.lock$'
       - id: ruff-check
         name: ruff check
         entry: uv run ruff check --fix
