@@ -50,7 +50,7 @@ def test_ingest_helpers_title_hash_and_pdf() -> None:
 def test_password_protected_pdf_is_a_validation_error_not_a_crash() -> None:
     writer = PdfWriter()
     writer.add_blank_page(width=200, height=200)
-    writer.encrypt(user_password="s3cret-demo", owner_password="owner-demo")
+    writer.encrypt(user_password="s3cret-test", owner_password="owner-test")
     buf = io.BytesIO()
     writer.write(buf)
     with pytest.raises(ValidationError, match="password-protected"):
@@ -75,7 +75,7 @@ def test_owner_password_only_pdf_still_ingests() -> None:
     stream = DecodedStreamObject()
     stream.set_data(b"BT /F1 12 Tf 20 100 Td (Pets need a signed addendum.) Tj ET")
     page[NameObject("/Contents")] = writer._add_object(stream)
-    writer.encrypt(user_password="", owner_password="owner-demo")
+    writer.encrypt(user_password="", owner_password="owner-test")
     buf = io.BytesIO()
     writer.write(buf)
     assert "Pets need a signed addendum." in extract_pdf_text(buf.getvalue())
