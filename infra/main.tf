@@ -167,6 +167,10 @@ resource "azurerm_container_app" "app" {
       command = ["sh", "-c", "policydesk bootstrap && exec policydesk serve"]
 
       env {
+        name  = "APP_ENV"
+        value = "production"
+      }
+      env {
         name  = "HOST"
         value = "0.0.0.0"
       }
@@ -267,4 +271,36 @@ resource "azurerm_role_assignment" "deploy" {
   principal_id         = azuread_service_principal.deploy.object_id
 
   skip_service_principal_aad_check = true
+}
+
+# Budget alerts on this project's resource group, set before the first deploy.
+resource "azurerm_consumption_budget_resource_group" "monthly" {
+  name              = "budget-${azurerm_resource_group.main.name}"
+  resource_group_id = azurerm_resource_group.main.id
+  amount            = var.monthly_budget_usd
+  time_grain        = "Monthly"
+
+  time_period {
+    start_date = formatdate("YYYY-MM-01'T'00:00:00Z", timestamp())
+  }
+
+  notification {
+    enabled        = true
+    operator       = "GreaterThanOrEqualTo"
+    threshold      = 50
+    threshold_type = "Actual"
+    contact_emails = var.budget_contact_emails
+  }
+
+  notification {
+    enabled        = true
+    operator       = "GreaterThanOrEqualTo"
+    threshold      = 100
+    threshold_type = "Actual"
+    contact_emails = var.budget_contact_emails
+  }
+
+  lifecycle {
+    ignore_changes = [time_period]
+  }
 }

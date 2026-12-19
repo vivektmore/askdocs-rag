@@ -38,6 +38,31 @@ def test_settings_defaults() -> None:
     assert cfg.embedding_dimensions == 1536
 
 
+def test_production_refuses_local_defaults() -> None:
+    # The read/write URLs default to the local passwords, so production must set real ones.
+    with pytest.raises(ValidationError, match="DATABASE_URL_READ"):
+        Settings(_env_file=None, app_env="production")  # type: ignore[call-arg]
+    with pytest.raises(ValidationError, match="BOOTSTRAP_API_KEY"):
+        Settings(  # type: ignore[call-arg]
+            _env_file=None,
+            app_env="production",
+            database_url_read=SecretStr("postgresql+psycopg://r:real-pw@db/policydesk"),
+            database_url_write=SecretStr("postgresql+psycopg://w:real-pw@db/policydesk"),
+            bootstrap_api_key=SecretStr("pdk_local_development_key_not_secret"),
+        )
+
+
+def test_production_starts_with_real_values() -> None:
+    cfg = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        app_env="production",
+        database_url_read=SecretStr("postgresql+psycopg://r:real-pw@db/policydesk"),
+        database_url_write=SecretStr("postgresql+psycopg://w:real-pw@db/policydesk"),
+        bootstrap_api_key=SecretStr("k" * 40),
+    )
+    assert cfg.app_env == "production"
+
+
 def test_api_key_helpers() -> None:
     key = generate_key()
     assert key.startswith("pdk_")
