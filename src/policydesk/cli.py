@@ -1,9 +1,6 @@
 """CLI entry point: serve, bootstrap, ingest, create-key, and eval."""
 
 import argparse
-import json
-import logging
-import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,31 +20,11 @@ from policydesk.eval_runner import (
     save_results,
 )
 from policydesk.ingest import SOURCE_ID_RE, extract_pdf_text, extract_title, ingest_document
+from policydesk.log_setup import JsonFormatter as JsonFormatter
+from policydesk.log_setup import configure_logging as configure_logging
 from policydesk.models import Strategy
 from policydesk.providers import build_providers
 from policydesk.tracing import Tracer
-
-
-class JsonFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        line: dict[str, object] = {
-            "ts": datetime.fromtimestamp(record.created, UTC).isoformat(),
-            "level": record.levelname,
-            "logger": record.name,
-            "message": record.getMessage(),
-        }
-        fields = getattr(record, "fields", None)
-        if isinstance(fields, dict):
-            line.update(fields)
-        if record.exc_info:
-            line["exception"] = self.formatException(record.exc_info)
-        return json.dumps(line, default=str)
-
-
-def configure_logging(level: str) -> None:
-    handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(JsonFormatter())
-    logging.basicConfig(level=level.upper(), handlers=[handler], force=True)
 
 
 def _parse_strategies(value: str) -> list[Strategy]:
