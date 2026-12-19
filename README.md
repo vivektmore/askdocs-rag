@@ -200,6 +200,8 @@ The default refusal thresholds are tuned for Azure OpenAI `text-embedding-3-smal
 - Cross-encoder reranker over top-20 hybrid candidates for higher precision on dense multi-clause policies
 - Multi-turn conversation memory with standalone follow-up query rewriting
 - OCR pipeline for scanned/image-only PDF leases and addenda
+- Server-Sent Events (SSE) token streaming in `/ask` and the web UI
+- Document-level RBAC / multi-tenant property isolation
 
 ## Production & engineering standards
 
