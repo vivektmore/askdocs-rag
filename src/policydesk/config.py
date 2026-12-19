@@ -5,10 +5,15 @@ from typing import Literal
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Values published in .env.example and the defaults below; production refuses them.
+LOCAL_BOOTSTRAP_API_KEY = "pdk_local_development_key_not_secret"
+LOCAL_DB_PASSWORDS = ("local-read-pw", "local-write-pw", "policydesk:policydesk@")
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
+    app_env: Literal["local", "production"] = "local"
     provider: Literal["fake", "ollama", "azure"] = "fake"
     # pgvector's HNSW index supports at most 2000 dimensions.
     embedding_dimensions: int = Field(default=1536, ge=64, le=2000)
@@ -82,7 +87,24 @@ class Settings(BaseSettings):
                 raise ValueError("AZURE_OPENAI_API_KEY is required when PROVIDER=azure")
         if self.min_hybrid_vector_floor > self.min_vector_similarity:
             raise ValueError("MIN_HYBRID_VECTOR_FLOOR must be <= MIN_VECTOR_SIMILARITY")
+        if self.app_env == "production":
+            self._refuse_public_defaults()
         return self
+
+    def _refuse_public_defaults(self) -> None:
+        problems: list[str] = []
+        key = self.bootstrap_api_key.get_secret_value() if self.bootstrap_api_key else ""
+        if key == LOCAL_BOOTSTRAP_API_KEY:
+            problems.append("BOOTSTRAP_API_KEY still holds the value from .env.example")
+        for name, url in (
+            ("DATABASE_URL_READ", self.database_url_read),
+            ("DATABASE_URL_WRITE", self.database_url_write),
+            ("DATABASE_URL_ADMIN", self.database_url_admin),
+        ):
+            if url is not None and any(pw in url.get_secret_value() for pw in LOCAL_DB_PASSWORDS):
+                problems.append(f"{name} still uses a local password from .env.example")
+        if problems:
+            raise ValueError("APP_ENV=production: " + "; ".join(problems))
 
 
 def load_settings() -> Settings:
